@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-30
+### Added
+- `bothy cshare [email...]`, which puts the app on a public Cloudflare address until ctrl-c, for showing work to someone outside your network. It runs `cloudflared tunnel --url` (a quick tunnel, no account needed) to the app server's loopback port. Email addresses limit who can open the address, with a code Cloudflare emails them. It needs a terminal, and the `bothy` skill tells agents never to run it.
+
 ## [0.11.0] - 2026-11-26
 ### Added
 - `bothy pest`, which runs `vendor/bin/pest` with its arguments, so Pest's own flags and `--help` work. Like `test`, it refuses while Laravel's config is cached.
@@ -104,7 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A shared Traefik proxy serving each app at `https://<app>.bothy.localhost`, with a mkcert certificate that renews itself.
 - An agent skill for working in an app run by bothy.
 
-[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/ohnotnow/bothy/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ohnotnow/bothy/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/ohnotnow/bothy/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ohnotnow/bothy/compare/v0.9.0...v0.10.0
