@@ -26,12 +26,22 @@ func runDocker(args []string) int {
 func pipeDocker(args []string, stdin io.Reader, stdout io.Writer) int {
 	cmd := exec.Command("docker", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, os.Stderr
+	return runToEnd("docker", cmd)
+}
 
+// runToEnd runs cmd and returns its exit code. While it runs, bothy ignores
+// ctrl-c: the terminal sends it to the command too, so bothy waits for it to
+// stop and passes on its exit code.
+func runToEnd(tool string, cmd *exec.Cmd) int {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt)
 	defer signal.Stop(sigs)
+	return exitCode(tool, cmd.Run())
+}
 
-	err := cmd.Run()
+// exitCode turns the error from running tool into an exit code: the tool's
+// own when it ran, 127 with a message when it couldn't be started.
+func exitCode(tool string, err error) int {
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -39,7 +49,7 @@ func pipeDocker(args []string, stdin io.Reader, stdout io.Writer) int {
 	case errors.As(err, &exitErr):
 		return exitErr.ExitCode()
 	default:
-		fmt.Fprintf(os.Stderr, "bothy: running docker: %v\n", err)
+		fmt.Fprintf(os.Stderr, "bothy: running %s: %v\n", tool, err)
 		return 127
 	}
 }

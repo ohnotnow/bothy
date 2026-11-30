@@ -172,15 +172,25 @@ func cmdInfo(a *App, args []string) int {
 	return a.info()
 }
 
-func (a *App) info() int {
+// composePs asks Docker for the app's published ports and routed hostnames.
+// It reports a failure itself and returns false.
+func (a *App) composePs() ([]published, []routed, bool) {
 	out, err := a.Output(compose("ps", "--format", "json"))
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "bothy: asking docker for the app's ports: %v\n", err)
-		return 1
+		return nil, nil, false
 	}
 	ps, hosts, err := parsePublished(out)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
+		return nil, nil, false
+	}
+	return ps, hosts, true
+}
+
+func (a *App) info() int {
+	ps, hosts, ok := a.composePs()
+	if !ok {
 		return 1
 	}
 	if len(ps)+len(hosts) == 0 {

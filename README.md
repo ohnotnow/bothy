@@ -88,7 +88,7 @@ They go into `~/.claude/skills/`. Once `bothy-lando-migrate` is installed, a pla
 
 ### Keep agents off the commands that stop stacks or wipe data
 
-The `bothy` skill tells an agent to start or stop stacks only when you ask, not to wipe the database without checking, and never to run `bothy watch`. If you'd rather an agent never ran them at all, deny those commands in `~/.claude/settings.json`:
+The `bothy` skill tells an agent to start or stop stacks only when you ask, not to wipe the database without checking, and never to run `bothy watch` or `bothy cshare`. If you'd rather an agent never ran them at all, deny those commands in `~/.claude/settings.json`:
 
 ```json
 {
@@ -100,6 +100,7 @@ The `bothy` skill tells an agent to start or stop stacks only when you ask, not 
       "Bash(bothy destroy *)",
       "Bash(bothy poweroff *)",
       "Bash(bothy watch *)",
+      "Bash(bothy cshare *)",
       "Bash(bothy db-import *)",
       "Bash(bothy mfs *)",
       "Bash(bothy artisan migrate:fresh *)",
@@ -168,6 +169,7 @@ bothy only runs in a folder with a `compose.dev.yml`. It doesn't look in parent 
 | `bothy horizon` | Horizon in the foreground (ctrl-c to stop) |
 | `bothy assets` | `npm run build` on this machine (not in a container), once; exits with npm's exit code |
 | `bothy watch [--every N]` | `npm run build` on this machine (not in a container), then again whenever a file under `resources/` changes; checks every second, or every N seconds (e.g. `0.5`); ctrl-c to stop |
+| `bothy cshare [email...]` | `cloudflared tunnel --url ...` on this machine: puts the app on a public Cloudflare address until ctrl-c; emails limit who can open it (see [Sharing an app with someone else](#sharing-an-app-with-someone-else)) |
 | `bothy shell` (or `ssh`) | a bash shell in `appserver` |
 | `bothy mysql` (or `database`) | a MariaDB client on the app's database, as root |
 | `bothy db-import <file>` | backs up the database, wipes it, then loads a `.sql` or `.sql.gz` dump (see [The database](#the-database)) |
@@ -239,6 +241,31 @@ By default an app's ports are only reachable from your own Mac. To try it from a
 The `*.bothy.localhost` addresses only work on your own Mac, so from another device use your Mac's address and the port `bothy info` shows for `appserver`.
 
 `bothy info` marks any port published on every interface "(open to the network)" and shows it on your Mac's address on the local network, the one another device on the same Wi-Fi would use. It picks the first private address on an interface that is up, passing over VPN tunnels (Tailscale's too) and virtual machine bridges, and shows `127.0.0.1` if it finds none. `start` warns if something is open without `--lan`, which usually means a line in `compose.dev.yml` that leaves out the address.
+
+### Sharing an app with someone else
+
+To show your work to someone who isn't on your network, such as the developer who wrote the app, run `bothy cshare` with the stack up:
+
+```bash
+bothy cshare                      # anyone who has the address can open it
+bothy cshare jenny@example.com    # only Jenny, with a code Cloudflare emails her
+```
+
+It runs [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) on your Mac (`brew install cloudflared`), which opens a Cloudflare quick tunnel to the app server's port. That needs no Cloudflare account and no login. cloudflared prints a random address such as `https://four-random-words.trycloudflare.com`, which works a few seconds later and stops working when you press ctrl-c. The next run gets a new address. Nothing on your Mac is opened to the network and nothing is left running, so `--lan` isn't needed.
+
+With email addresses, a visitor has to type in their own address and then a code Cloudflare emails them. They don't need a Cloudflare account. Give several addresses, or everyone at a domain with `'*@example.com'` (in quotes, so the shell leaves the `*` alone).
+
+What goes out is your development app as it stands: debug pages, the seeded logins and whatever data you last loaded. So:
+
+- **Without an email address the random address is the only protection.** Give one whenever the database holds a copy of real data.
+- **Cloudflare can read the traffic.** The visitor's HTTPS connection ends at Cloudflare, which passes the requests on to your Mac. The email addresses you give go to Cloudflare too.
+- **Only the app server is shared.** The mail catcher, the database and the app's other services stay on your Mac.
+
+The app needs to trust proxies, as it already does for bothy's own proxy; its links then use the shared address. Links built from `APP_URL` outside a request, such as those in queued mail, still point at `<app>.bothy.localhost`.
+
+Quick tunnels are meant for this kind of short look: Cloudflare gives no uptime guarantee, allows 200 requests at a time, and doesn't pass Server-Sent Events. cloudflared needs to reach Cloudflare on port 7844, and a VPN can block that; if its connectivity checks say so, try with the VPN off.
+
+`cshare` needs a terminal, so an agent can't run it.
 
 ### Addresses
 

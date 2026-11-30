@@ -1,6 +1,6 @@
 # Technical Overview
 
-Last updated: 2026-11-25
+Last updated: 2026-11-30
 
 ## What This Is
 
@@ -13,7 +13,7 @@ The README covers what each command does for a user. This file covers how the co
 - Go 1.27 (`go.mod` says 1.27.3; releases are built with the latest stable Go)
 - One dependency: `github.com/mattn/go-isatty` (terminal detection)
 - Standard library only for flags (`flag.FlagSet`), HTTP, gzip and tests
-- At run time it shells out to `docker`, and where needed `mkcert`, `npm` and `git`
+- At run time it shells out to `docker`, and where needed `mkcert`, `npm`, `git` and `cloudflared`
 
 ## Directory Structure
 
@@ -33,7 +33,7 @@ Makefile                 make install: build from a clone, stamped as a source b
 `bothy.Main` (`app.go`) builds an `App` and calls `App.Main`, which parses the one global flag (`--dry-run`), looks the command up in the `commands` table and calls its `cmdX(a *App, args []string) int`. The return value is the exit code.
 
 - **The `commands` table in `app.go` is the list of commands.** Each row has the name, usage, help summary, whether it needs a `compose.dev.yml` in the current folder, and the function. Help is printed from it.
-- **`App` holds everything that touches the outside world as a field:** `Run`, `Output` and `Pipe` run docker three ways (attached, captured, redirected); `Mkcert`, `Npm` and `Git` run those tools and are nil when one isn't installed; `Now`, `LanAddress` and `TryBinary` are swappable for the same reason. Tests replace them.
+- **`App` holds everything that touches the outside world as a field:** `Run`, `Output` and `Pipe` run docker three ways (attached, captured, redirected); `Mkcert`, `Npm`, `Git` and `Cloudflared` run those tools and are nil when one isn't installed; `Now`, `LanAddress` and `TryBinary` are swappable for the same reason. Tests replace them.
 - **`--dry-run` swaps `App.Run` for a function that prints the docker command.** Commands that do more than call `Run` check `a.dryRun` themselves and print what they would do.
 - **`App.Interactive` is true when stdin and stdout are both terminals.** Without a terminal, `compose exec` gets `-T`, and nothing prompts: a command either carries on with a warning or refuses, depending on what is at stake.
 
@@ -86,6 +86,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 | `ignore.go` | The check that a dump in the app folder is ignored by git and `.dockerignore` |
 | `ci.go` | `ci`: the five checks, the `bothy_ci` database and user, the summary |
 | `watch.go` | `assets` and `watch`: npm on the host, polling `resources/` |
+| `cshare.go` | `cshare`: a Cloudflare quick tunnel to the app server's loopback port |
 | `projects.go`, `volumes.go` | `ls`, `poweroff`, `volumes` |
 | `skills.go` | `install-skills`, and the skills line in `version` |
 | `update.go` | `version`, `self-update`, the release lookup and the binary swap |
@@ -101,6 +102,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 - **The ignore check never stops an export or import.** For `.gitignore` it asks git (`check-ignore --no-index`); for `.dockerignore` it only looks for bothy's own two lines.
 - **`self-update` refuses dev and source builds, verifies the download against `SHA256SUMS`, renames the new binary into place, runs it once and puts the old one back if that fails.** macOS kills a binary overwritten in place, hence the rename (the Makefile does the same).
 - **`install-skills` never deletes and never prompts without a terminal.** An optional skill is only added with `--all`, then kept up to date by plain runs.
+- **`cshare` is the one command that puts an app on the public internet.** It refuses without a terminal, takes only email addresses (each becomes cloudflared's `--allowed-mail`), always tunnels to `127.0.0.1`, and runs in the foreground so ctrl-c ends the share. bothy passes cloudflared's output through and doesn't read the address from it.
 - **Terminal detection uses go-isatty,** because `/dev/null` is a character device and fools a plain stat check.
 - **Port checks ask Docker,** because macOS refuses an ordinary user a test bind below port 1024.
 

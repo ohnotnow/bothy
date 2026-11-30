@@ -1,7 +1,6 @@
 package bothy
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -182,16 +181,6 @@ func findNpm(dir string) func(args ...string) int {
 		cmd := exec.Command(path, args...)
 		cmd.Dir = dir
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		err := cmd.Run()
-		var exitErr *exec.ExitError
-		switch {
-		case err == nil:
-			return 0
-		case errors.As(err, &exitErr):
-			return exitErr.ExitCode()
-		default:
-			fmt.Fprintf(os.Stderr, "bothy: running npm: %v\n", err)
-			return 127
-		}
+		return exitCode("npm", cmd.Run())
 	}
 }

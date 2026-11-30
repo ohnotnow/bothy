@@ -7,7 +7,7 @@ description: Working in a Laravel app that runs under bothy (a compose.dev.yml i
 
 bothy is a small wrapper over `docker compose -f compose.dev.yml`. Each
 command is one compose call, apart from `assets` and `watch`, which run npm
-on the Mac;
+on the Mac, and `cshare`, which runs cloudflared there;
 `bothy --dry-run <command>` prints the exact docker command instead of
 running it.
 
@@ -34,6 +34,10 @@ running it.
   script, or anything it calls, without the developer's say-so.
 - **Never run `bothy watch`.** It is the same build, repeated whenever
   `resources/` changes, and it runs until stopped. Use `bothy assets`.
+- **Never run `bothy cshare`.** It puts the developer's app, debug pages and
+  data included, on a public address. It refuses to run without a terminal;
+  don't look for a way round that, and don't run `cloudflared` yourself. If
+  the developer wants to share the app, tell them the command.
 - **Before installing or updating packages** (npm, composer, uv or any
   other), look for the developer's own guidance on package-manager versions
   and supply-chain settings, such as their global `CLAUDE.md`. This skill

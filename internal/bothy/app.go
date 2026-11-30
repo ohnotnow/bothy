@@ -52,6 +52,9 @@ type App struct {
 	// Npm runs npm on this machine (not in a container) and returns its
 	// exit code; nil when it isn't installed. Used by assets and watch.
 	Npm func(args ...string) int
+	// Cloudflared runs cloudflared attached to the terminal and returns its
+	// exit code; nil when it isn't installed. Used by cshare.
+	Cloudflared func(args ...string) int
 	// Git runs git in the app folder, saying nothing, and returns its exit
 	// code; nil when it isn't installed. Used to check a dump is ignored.
 	Git func(args ...string) int
@@ -108,6 +111,7 @@ func init() {
 		{"horizon", "", "run horizon in the foreground (ctrl-c to stop)", true, cmdHorizon},
 		{"assets", "", "npm run build on this machine, once", true, cmdAssets},
 		{"watch", "[--every N]", "npm run build on this machine, again whenever resources/ changes", true, cmdWatch},
+		{"cshare", "[email...]", "put the app on a public Cloudflare address until ctrl-c (emails limit who can open it)", true, cmdCshare},
 		{"shell", "", "open a shell in the app container", true, cmdShell},
 		{"ssh", "", "same as shell", true, cmdShell},
 		{"mysql", "", "open a mariadb client on the app's database, as root", true, cmdMysql},
@@ -150,6 +154,7 @@ func Main(args []string, skills fs.FS) int {
 		BackupDir:   os.TempDir(),
 		Mkcert:      findMkcert(),
 		Npm:         findNpm(dir),
+		Cloudflared: findCloudflared(),
 		Git:         findGit(dir),
 		LanAddress:  findLanAddress,
 		ReleaseURL:  LatestReleaseAPI,
