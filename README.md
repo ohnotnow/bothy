@@ -151,10 +151,10 @@ bothy only runs in a folder with a `compose.dev.yml`. It doesn't look in parent 
 
 | Command | What it runs |
 | --- | --- |
-| `bothy start [--lan]` | starts the proxy if needed, then `up -d --build`, then shows `info`; `--lan` opens the app to the network (see [Opening an app to the network](#opening-an-app-to-the-network)) |
-| `bothy stop` | `down` (keeps the database) |
-| `bothy rebuild [--lan]` | `down`, `build --pull` (fresh base images), `up -d`; keeps the database |
-| `bothy destroy` | `down -v`, deleting the app's volumes including the database; asks first |
+| `bothy start [--lan]` | starts the proxy if needed, then `up -d --build --remove-orphans`, then shows `info`; `--lan` opens the app to the network (see [Opening an app to the network](#opening-an-app-to-the-network)) |
+| `bothy stop` | `down --remove-orphans` (keeps the database) |
+| `bothy rebuild [--lan]` | `down --remove-orphans`, `build --pull` (fresh base images), `up -d --remove-orphans`; keeps the database |
+| `bothy destroy` | `down -v --remove-orphans`, deleting the app's volumes including the database; asks first |
 | `bothy info` | the app's address and the ports Docker gave its services |
 | `bothy logs [args]` | `logs [args]`: what every service has logged so far, or e.g. `bothy logs -f appserver` to follow one service, `bothy logs --tail 50 database` for its last lines |
 | `bothy artisan <args>` | `php artisan <args>` in the `appserver` container |

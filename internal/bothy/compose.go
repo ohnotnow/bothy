@@ -78,7 +78,7 @@ func cmdStart(a *App, args []string) int {
 	if code := a.ensureProxy(); code != 0 {
 		return code
 	}
-	if code := a.Run(compose("up", "-d", "--build")); code != 0 || a.dryRun {
+	if code := a.Run(compose("up", "-d", "--build", "--remove-orphans")); code != 0 || a.dryRun {
 		return code
 	}
 	fmt.Fprintln(a.Stdout)
@@ -89,7 +89,7 @@ func cmdStop(a *App, args []string) int {
 	if len(args) > 0 {
 		return a.usageError("stop takes no arguments")
 	}
-	return a.Run(compose("down"))
+	return a.Run(compose("down", "--remove-orphans"))
 }
 
 // runAll runs each docker command in turn, stopping at the first failure.
@@ -106,13 +106,13 @@ func cmdRebuild(a *App, args []string) int {
 	if code := a.parseLan("rebuild", args); code != 0 {
 		return code
 	}
-	if code := a.runAll(compose("down"), compose("build", "--pull")); code != 0 {
+	if code := a.runAll(compose("down", "--remove-orphans"), compose("build", "--pull")); code != 0 {
 		return code
 	}
 	if code := a.ensureProxy(); code != 0 {
 		return code
 	}
-	if code := a.Run(compose("up", "-d")); code != 0 || a.dryRun {
+	if code := a.Run(compose("up", "-d", "--remove-orphans")); code != 0 || a.dryRun {
 		return code
 	}
 	fmt.Fprintln(a.Stdout)
@@ -133,7 +133,7 @@ func cmdDestroy(a *App, args []string) int {
 			return 1
 		}
 	}
-	return a.Run(compose("down", "-v"))
+	return a.Run(compose("down", "-v", "--remove-orphans"))
 }
 
 func cmdArtisan(a *App, args []string) int {

@@ -115,8 +115,8 @@ func TestCommandsExpand(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{words("start"), words("compose -f compose.dev.yml up -d --build")},
-		{words("stop"), words("compose -f compose.dev.yml down")},
+		{words("start"), words("compose -f compose.dev.yml up -d --build --remove-orphans")},
+		{words("stop"), words("compose -f compose.dev.yml down --remove-orphans")},
 		{words("artisan route:list --path=api"), words("compose -f compose.dev.yml exec appserver php artisan route:list --path=api")},
 		{words("tinker"), words("compose -f compose.dev.yml exec appserver php artisan tinker")},
 		{words("composer require foo/bar"), words("compose -f compose.dev.yml exec appserver composer require foo/bar")},
@@ -149,9 +149,9 @@ func TestRebuild(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	want := [][]string{
-		words("compose -f compose.dev.yml down"),
+		words("compose -f compose.dev.yml down --remove-orphans"),
 		words("compose -f compose.dev.yml build --pull"),
-		words("compose -f compose.dev.yml up -d"),
+		words("compose -f compose.dev.yml up -d --remove-orphans"),
 	}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Fatalf("got %q, want %q", *calls, want)
@@ -159,7 +159,7 @@ func TestRebuild(t *testing.T) {
 }
 
 func TestDestroy(t *testing.T) {
-	destroy := [][]string{words("compose -f compose.dev.yml down -v")}
+	destroy := [][]string{words("compose -f compose.dev.yml down -v --remove-orphans")}
 	for _, tc := range []struct {
 		name        string
 		interactive bool
@@ -194,7 +194,7 @@ func TestDestroy(t *testing.T) {
 		if code := a.Main(words("--dry-run destroy")); code != 0 {
 			t.Fatalf("exit %d", code)
 		}
-		if got := stdout.String(); got != "docker compose -f compose.dev.yml down -v\n" {
+		if got := stdout.String(); got != "docker compose -f compose.dev.yml down -v --remove-orphans\n" {
 			t.Fatalf("got %q", got)
 		}
 	})

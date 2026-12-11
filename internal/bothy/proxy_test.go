@@ -36,7 +36,7 @@ func TestStartStartsTheProxyWhenItIsNotRunning(t *testing.T) {
 	}
 	want := [][]string{
 		{"compose", "-f", a.proxyFile(), "up", "-d"},
-		words("compose -f compose.dev.yml up -d --build"),
+		words("compose -f compose.dev.yml up -d --build --remove-orphans"),
 	}
 	if !reflect.DeepEqual((*calls)[:2], want) {
 		t.Fatalf("got %q, want %q", *calls, want)
@@ -137,7 +137,7 @@ func TestStartUpdatesARunningProxyWhenItsSettingsChanged(t *testing.T) {
 	a.Main([]string{"start"})
 	want := [][]string{
 		{"compose", "-f", a.proxyFile(), "up", "-d", "--force-recreate"},
-		words("compose -f compose.dev.yml up -d --build"),
+		words("compose -f compose.dev.yml up -d --build --remove-orphans"),
 	}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Fatalf("got %q, want %q", *calls, want)

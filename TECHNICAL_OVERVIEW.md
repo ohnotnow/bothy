@@ -94,6 +94,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 ## Behaviour Worth Knowing Before Changing It
 
 - **`BOTHY_BIND` is set on every `start` and `rebuild`,** to `127.0.0.1` without `--lan`, so a value left in the shell or the app's `.env` can't open an app to the network.
+- **Every `up` and `down` of an app passes `--remove-orphans`** (`start`, `stop`, `rebuild`, `destroy`, `poweroff`). The compose file is the source of truth, so a container in the project that it no longer names, such as a renamed service's old one, is stale and goes. Without the flag compose leaves it running and only warns.
 - **`test`, `testf`, `pest` and `ci` refuse while `bootstrap/cache/config.php` exists.** With a cached config Laravel ignores the tests' database settings and would wipe the developer's database. Any new command that runs the tests needs the same `refuseCachedConfig` call.
 - **`lint` and `ci` only know Pint.** An app without `vendor/bin/pint` fails both with the same message (`pintMissing`); there is deliberately no php-cs-fixer fallback.
 - **`ci` runs the tests as a MariaDB user that can only reach `bothy_ci` databases,** passing the connection as environment variables on the `exec`. A test pointed at the real database gets "access denied".
