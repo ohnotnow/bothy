@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-11
+### Changed
+- `start`, `stop`, `rebuild`, `destroy` and `poweroff` pass `--remove-orphans` to docker compose, so renaming or removing a service in `compose.dev.yml` no longer leaves its old container running.
+- The `bothy-lando-migrate` skill no longer trusts a `.env.example` still holding the Laravel template's `127.0.0.1` for the redis and mail hosts, and asks the developer instead. Once the app is up it checks the hosts the running app really uses with `bothy artisan tinker --execute`, along with the cache store, which catches a leftover `CACHE_DRIVER` line.
+
 ## [0.12.0] - 2026-11-30
 ### Added
 - `bothy cshare [email...]`, which puts the app on a public Cloudflare address until ctrl-c, for showing work to someone outside your network. It runs `cloudflared tunnel --url` (a quick tunnel, no account needed) to the app server's loopback port. Email addresses limit who can open the address, with a code Cloudflare emails them. It needs a terminal, and the `bothy` skill tells agents never to run it.
@@ -108,7 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A shared Traefik proxy serving each app at `https://<app>.bothy.localhost`, with a mkcert certificate that renews itself.
 - An agent skill for working in an app run by bothy.
 
-[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/ohnotnow/bothy/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ohnotnow/bothy/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ohnotnow/bothy/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/ohnotnow/bothy/compare/v0.10.0...v0.10.1
