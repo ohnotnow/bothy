@@ -5,7 +5,7 @@
 # service here that the app needs to work (not just a dev tool), add it to
 # those too.
 #
-#   bothy start        (or: docker compose -f compose.dev.yml up -d --build)
+#   bothy start        (or: docker compose -f compose.dev.yml up -d --build --remove-orphans)
 #   open https://{{app}}.bothy.localhost   (needs the bothy proxy; `bothy start`
 #   starts it.  Without bothy, run `docker network create bothy` once.)
 #   The other services are on random ports: `bothy info` lists them.

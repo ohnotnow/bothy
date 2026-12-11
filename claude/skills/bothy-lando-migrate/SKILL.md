@@ -56,7 +56,10 @@ Placeholders in `compose.dev.yml`:
      `vendor/laravel/framework/config/`.
   2. Take each variable's value from `.env.example`, which the team keeps
      working for a fresh clone (for example `cache`, `mail` or
-     `sendmailhog`).
+     `sendmailhog`). Some apps never updated it: a value of `127.0.0.1`
+     or `localhost`, or no line at all, is the Laravel template's and tells
+     you nothing. Then ask the developer what their `.env` has. Either way,
+     step 8 checks the names against the running app.
   3. In step 7, tell the developer which lines their own `.env` needs
      (for example `MAIL_HOST=sendmailhog`), since you can't read it.
 
@@ -227,10 +230,25 @@ developer's to start (see the `bothy` skill), so run them only on a clear yes.
 If running one is refused, by the developer or by a permission rule, give the
 developer the command and leave it there: don't look for another route.
 
-## 8. Offer some checks
+## 8. Check the host names, then offer some checks
 
 Once the app is up (the developer ran the commands above, or you did on their
-say-so), ask whether they would like you to check it over, in plain words.
+say-so), if it has redis or a mail catcher, ask the running app which hosts
+it uses. Its `.env` can differ from `.env.example`, and from what the
+developer remembers. Use the config keys you found in step 0, usually:
+
+```bash
+bothy artisan tinker --execute 'echo config("database.redis.default.host"), " ", config("mail.mailers.smtp.host"), " ", config("cache.default");'
+```
+
+It prints host names and the cache store, nothing secret. Each host should be
+a service name in `compose.dev.yml`; if one isn't, tell the developer which
+`.env` line to change. If the cache store isn't the one lando used (say
+`database` or `file` where lando had redis), ask the developer to look in
+their `.env` for a leftover `CACHE_DRIVER` line: Laravel 11 and later read
+`CACHE_STORE` instead.
+
+Then ask whether they would like you to check it over, in plain words.
 For example: "I can run a few checks now: the tests, that the app's
 addresses and ports answer, and that Meilisearch and the S3 storage look
 right. Want me to?" (name only the services this app has). It helps on a
