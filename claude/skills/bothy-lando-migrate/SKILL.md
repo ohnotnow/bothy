@@ -112,6 +112,15 @@ For each file, if the app already has one at that path:
 The files:
 
 - `docker/dev.Dockerfile`: set `ARG PHP_VERSION` to the app's PHP version.
+  The PHP 8.6 base image has no pcov yet, because no pcov release builds
+  against 8.6. For an app on 8.6 or newer, check whether the base image
+  has it with
+  `docker run --rm uogsoe/soe-php-frankenphp:<PHP_VERSION> php -d extension=pcov -m | grep -x pcov`.
+  If that prints nothing, leave out the pcov lines (the comment,
+  `USER root`, `RUN docker-php-ext-enable pcov` and `USER www-data`), and
+  tell the developer that the app has no code coverage until the base image
+  has pcov again.  It is also worth checking https://github.com/krakjoe/pcov to see if there is 
+  a newer release than v1.0.12 and mentioning it to the developer.
 - `docker/custom_php.ini`, `docker/ldap.conf`, `docker/recheck_files.ini`.
 - `compose.dev.yml`, with the placeholders filled in. Each optional service
   sits between marker comments: keep CACHE only if `.lando.yml` has redis
