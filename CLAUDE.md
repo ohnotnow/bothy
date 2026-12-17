@@ -18,6 +18,6 @@ A bothy is a plain shelter with no frills. These are where the design starts, no
 - **The compose files are the source of truth** for how an app and its dev setup run. bothy translates commands and holds no settings of its own.
 - **bothy keeps no state.** What is running, on which ports, with which volumes: it asks Docker each time, so its picture can't drift.
 - **No config file for now.** The commands are built in, and personal shortcuts are shell aliases.
-- **It stays small.** It serves one team's apps and their conventions and is not a general lando replacement. A small allowance for other setups, such as a single flag, is fine; anything bigger belongs in a fork.
+- **It stays small.** It serves one team's Laravel apps, in whichever forms of Laravel the team uses (PHP today, Laravel for Rust being explored), and is not a general lando replacement. Other frameworks belong in a fork.
 - **bothy never rewrites an app.** Moving an app off lando is an agent's job, guided by the `bothy-lando-migrate` skill.
 - **The skills nudge agents; the developer decides.** bothy is not a containment boundary by itself.
