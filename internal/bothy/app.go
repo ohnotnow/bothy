@@ -89,10 +89,22 @@ type App struct {
 	// XcodeDir returns the developer tools folder the linker reads from (the
 	// Xcode app or the Command Line Tools); nil means /usr.
 	XcodeDir func() string
+	// PortFree reports whether nothing on this machine is listening on a
+	// port; nil means every port is free. start uses it to pick the port a
+	// Laravel for Rust app listens on.
+	PortFree func(port int) bool
+	// RouteStatus asks the bothy proxy for https://host/ and returns the HTTP
+	// status; nil skips the check start makes for a Rust app's route.
+	RouteStatus func(host string) (int, error)
+	// Sleep pauses between those checks; nil means time.Sleep.
+	Sleep func(time.Duration)
 
 	dryRun bool
 	// bind is what start or rebuild set BOTHY_BIND to; "" for other commands.
 	bind string
+	// port is what start or rebuild set SERVER_PORT to for a Laravel for Rust
+	// app; 0 for a PHP app and for other commands.
+	port int
 }
 
 type command struct {
@@ -183,6 +195,8 @@ func Main(args []string, skills fs.FS) int {
 		SandboxExec: findSandboxExec(),
 		Host:        runHost(dir),
 		XcodeDir:    findXcodeDir,
+		PortFree:    portFree,
+		RouteStatus: routeStatus,
 	}
 	return a.Main(args)
 }
@@ -204,6 +218,9 @@ func (a *App) Main(args []string) int {
 		a.dryRun = true
 		a.Run = func(args []string) int {
 			line := append([]string{"docker"}, args...)
+			if a.port != 0 {
+				line = append([]string{fmt.Sprintf("%s=%d", portEnv, a.port)}, line...)
+			}
 			if a.bind != "" {
 				line = append([]string{bindEnv + "=" + a.bind}, line...)
 			}

@@ -21,7 +21,7 @@ The README covers what each command does for a user. This file covers how the co
 main.go                  Entry point: hands the embedded skills to bothy.Main
 claudefiles.go           //go:embed claude (must sit at the repo root)
 claude/skills/           The agent skills built into the binary
-  bothy/                   working in an app run by bothy
+  bothy/                   working in an app run by bothy, with reference/rust/compose.dev.yml for a Rust app
   bothy-lando-migrate/     moving an app off lando, with reference/ files it copies
 internal/bothy/          All the code, one package
   sandbox/                 the macOS sandbox rules bothy cargo runs under, built into the binary
@@ -50,6 +50,8 @@ Makefile                 make install: build from a clone, stamped as a source b
 | Address | `*.bothy.localhost`, one level only (wildcard certificate) | `certs.go` |
 | Bind address | `BOTHY_BIND`, always set by `start` and `rebuild` | `compose.go` |
 | Watched folder | `resources/` | `watch.go` |
+| Rust app | a `Cargo.toml` in the current folder | `rust.go` |
+| Rust app's port | `SERVER_PORT`, always set by `start` and `rebuild`: 8000 or the next free port | `rust.go` |
 
 ## No State
 
@@ -90,6 +92,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 | `watch.go` | `assets` and `watch`: npm on the host, polling `resources/` |
 | `cshare.go` | `cshare`: a Cloudflare quick tunnel to the app server's loopback port |
 | `cargo.go`, `sandbox/*.sb` | `cargo`: which rules each cargo command gets, the sandbox's paths and temp folder, the filtered environment |
+| `rust.go` | Laravel for Rust apps: spotting one, picking the app's port and reading it back from the signpost, the wait for the proxy's route |
 | `projects.go`, `volumes.go` | `ls`, `poweroff`, `volumes` |
 | `skills.go` | `install-skills`, and the skills line in `version` |
 | `update.go` | `version`, `self-update`, the release lookup and the binary swap |
@@ -108,6 +111,8 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 - **`install-skills` never deletes and never prompts without a terminal.** An optional skill is only added with `--all`, then kept up to date by plain runs.
 - **`cshare` is the one command that puts an app on the public internet.** It refuses without a terminal, takes only email addresses (each becomes cloudflared's `--allowed-mail`), always tunnels to `127.0.0.1`, and runs in the foreground so ctrl-c ends the share. bothy passes cloudflared's output through and doesn't read the address from it.
 - **`bothy cargo` runs `sandbox-exec -p <rules> -D NAME=value ... cargo <args>`.** The rules are `sandbox/base.sb` followed by `build.sb`, `deps.sb` or `fmt.sb`; Seatbelt reads them in order and a later rule wins. Every path passed with `-D` has its symlinks resolved, because the rules match real paths (`/private/var`, not `/var`). Builds get `CARGO_NET_OFFLINE=true` after a `cargo fetch` under the dependency rules. `CARGO_TARGET_DIR` is always `<app>/target`, and the folder must exist first: cargo makes it through a temporary sibling and a rename, which the rules refuse. `cargo add` writes `Cargo.toml` the same way, hence the `(prefix ".../Cargo.")` rule. The dependency rules open the network as `(remote ip "*:*")` plus the name lookup socket, never a bare `(allow network-outbound)`: that also covers unix sockets, Docker's included, and a test fails if one appears in any rules file. `.env` and anything else in the app folder whose name starts `.env` is unreadable, except `.env.example`. On macOS a missing sandbox-exec is a refusal, never an unsandboxed run; on any other system cargo runs unsandboxed with a warning.
+- **A Rust app's port lives in the signpost's label, nowhere else.** The app runs on the Mac, and its `appserver` service is a pause container whose `loadbalancer.server.url` label gives the proxy `http://host.docker.internal:<port>`. `start` and `rebuild` pick the port and pass it to compose as `SERVER_PORT`; `info` (and later whatever runs the app) reads it back with `compose ps`. A running signpost's port is kept, because the app may be listening on it, so only `stop` then `start` moves it. `portFree` tries to connect before it tries to listen: Go's listener sets `SO_REUSEADDR`, and on a Mac that lets it bind `127.0.0.1:8001` while another program listens on `*:8001`.
+- **Traefik takes a couple of seconds to pick a new signpost up.** Until then the address answers 404; once it has the route, and until the app runs, it answers 502. `start` polls for anything but 404 for up to eight seconds (`routeReady`), over HTTPS to `127.0.0.1:443` with the app's hostname, checking the certificate. A check it can't make (no connection, an untrusted certificate) is reported and is not treated as a missing route.
 - **Seatbelt's refusals are misleading,** so try a rule change by hand, inside and outside the sandbox, before trusting it. Seen while writing the rules: blocked file watching shows as "EMFILE: too many open files", a blocked `open` as "kLSNoExecutableErr: The executable is missing", an unreadable `~/.config/git/ignore` as a cargo fingerprint error, xcrun's blocked cache file as a "couldn't create cache file" warning on every build, and clang's blocked temp file as "unable to make temporary file". That last one is why `base.sb` allows files named like `x-900e2b.s` in the system temp folder: compiling an assembly file needs a temp file, and inside the sandbox Apple's `cc` puts it there whatever `TMPDIR` says, so a from-scratch build of `ring` or `aws-lc-sys` failed without it. Seatbelt's regex has no `{6}` counts; a rule using one matches nothing and gives no error. Cargo replays a cached warning on later builds, so touch a file to see whether one is really gone. A quick probe: `sandbox-exec -p "$(cat base.sb build.sb)" -D ... /bin/sh -c '( : < .env ) && echo allowed'`.
 - **Terminal detection uses go-isatty,** because `/dev/null` is a character device and fools a plain stat check.
 - **Port checks ask Docker,** because macOS refuses an ordinary user a test bind below port 1024.

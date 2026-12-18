@@ -213,6 +213,23 @@ A sandbox refusal can look like something else: "Operation not permitted" on a p
 
 On Linux there is no sandbox-exec, so `bothy cargo` runs cargo unsandboxed and says so.
 
+### Starting a Rust app
+
+A Rust app runs on your Mac, so its `compose.dev.yml` holds only the services around it (see [the compose file](#the-composedevyml-bothy-expects)). In a folder with a `Cargo.toml`, `bothy start`:
+
+- picks the port the app will listen on: 8000, or the next free one if something is using it. You never type the port, since you use the `bothy.localhost` address, so bothy ignores any `SERVER_PORT` in your shell or `.env`
+- starts the database and a "signpost": a container that does nothing but carry the labels telling the bothy proxy to send `https://<app>.bothy.localhost` to that port on your Mac
+- waits a few seconds for the proxy to pick the route up, and says so if it never does
+
+```
+app       https://myapp.bothy.localhost  (the app runs on this Mac, on port 8000: nothing is listening there yet)
+database  127.0.0.1:54187  (database laravel, user laravel, password laravel)
+```
+
+bothy keeps no note of the port: `bothy info` reads it back from the signpost, and says whether anything is listening there. A second `bothy start` keeps the port, because the app may be running on it; `bothy stop` then `bothy start` picks afresh.
+
+bothy can't run the app itself yet, so nothing answers at that address until you run the app on that port. `start --lan` is refused for a Rust app for now: the app listens on `127.0.0.1` only.
+
 ### Updating
 
 `bothy self-update` downloads the latest release for your machine, checks it against the release's `SHA256SUMS` file, and swaps it in. It shows the release notes and asks first; `--yes` skips the question, and `--check` only reports, exiting 0 when you're up to date, 1 when a newer release is out and 2 when it couldn't find out.
@@ -335,6 +352,21 @@ networks:
   bothy:
     external: true                    # created by the bothy proxy
 ```
+
+A Laravel for Rust app differs in one service. `appserver` is not the app but a signpost: a container that does nothing, whose labels give the proxy the app's address on your Mac in place of a container port. `bothy start` sets `SERVER_PORT`. It publishes no port of its own, and the database is as above:
+
+```yaml
+  appserver:
+    image: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.myapp.rule=Host(`myapp.bothy.localhost`)
+      - traefik.http.services.myapp.loadbalancer.server.url=http://host.docker.internal:${SERVER_PORT:-8000}
+    networks:
+      - bothy
+```
+
+The whole file is in the `bothy` skill, as `reference/rust/compose.dev.yml`.
 
 If your app's image inherits a healthcheck that only runs every 30 seconds, Traefik won't route to the app until it first reports healthy. Adding `healthcheck: {start_period: 30s, start_interval: 1s, interval: 30s}` to `appserver` fixes that.
 

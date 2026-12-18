@@ -69,7 +69,7 @@ func cmdCargo(a *App, args []string) int {
 	if len(args) == 0 {
 		return a.usageError("cargo needs a command, e.g. bothy cargo build")
 	}
-	if !fileExists(filepath.Join(a.Dir, "Cargo.toml")) {
+	if !a.isRustApp() {
 		fmt.Fprintf(a.Stderr, "bothy: no Cargo.toml in %s (bothy cargo is for Laravel for Rust apps)\n", a.Dir)
 		return exitNotFound
 	}

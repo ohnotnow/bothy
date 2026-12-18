@@ -1,0 +1,186 @@
+package bothy
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"time"
+)
+
+// A Laravel for Rust app runs on the Mac, not in a container. Its
+// compose.dev.yml holds the services around it, and gives appserver, which
+// in a PHP app is the app itself, to a "signpost": a container that does
+// nothing but carry the proxy's labels, with the app's address on the Mac in
+// its loadbalancer.server.url label. bothy keeps no state, so the port the
+// app listens on lives in that label: start picks it and hands it to compose
+// as SERVER_PORT, and everything else reads it back from Docker.
+const (
+	portEnv      = "SERVER_PORT"
+	firstAppPort = 8000
+	appPortTries = 100
+	// how long start waits for the proxy to pick up the app's route
+	routeTries = 16
+	routeWait  = 500 * time.Millisecond
+)
+
+// isRustApp reports whether the app folder holds a Laravel for Rust app.
+func (a *App) isRustApp() bool {
+	return fileExists(filepath.Join(a.Dir, "Cargo.toml"))
+}
+
+// signpostURL matches the label a signpost names the app's address with.
+var signpostURL = regexp.MustCompile(`loadbalancer\.server\.url=http://host\.docker\.internal:(\d+)`)
+
+// signpostPort reads `docker compose ps --format json` and returns the port
+// a running signpost points at, or 0 when there is none.
+func signpostPort(ps []byte) int {
+	m := signpostURL.FindSubmatch(ps)
+	if m == nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(string(m[1]))
+	return port
+}
+
+// appPort asks Docker which port the running signpost points at: 0 when the
+// stack isn't up or has no signpost.
+func (a *App) appPort() int {
+	out, err := a.Output(compose("ps", "--format", "json"))
+	if err != nil {
+		return 0
+	}
+	return signpostPort(out)
+}
+
+// prepareRust readies start or rebuild for a Rust app: it picks the port the
+// app will listen on and sets SERVER_PORT for compose. bothy always sets it,
+// as it does BOTHY_BIND, so a value in the shell or the app's .env can't
+// point the proxy somewhere else.
+func (a *App) prepareRust(cmd string) int {
+	if a.bind == anyAddr {
+		fmt.Fprintf(a.Stderr, "bothy: %s --lan doesn't work for a Laravel for Rust app yet: the app runs on this Mac and listens on 127.0.0.1 only\n", cmd)
+		return 1
+	}
+	port := firstAppPort
+	if a.dryRun {
+		fmt.Fprintf(a.Stdout, "# %s is %d, or the next free port if something is using it:\n", portEnv, port)
+	} else if port = a.pickAppPort(); port == 0 {
+		fmt.Fprintf(a.Stderr, "bothy: no free port for the app from %d to %d\n", firstAppPort, firstAppPort+appPortTries-1)
+		return 1
+	}
+	a.port = port
+	if err := os.Setenv(portEnv, strconv.Itoa(port)); err != nil {
+		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// pickAppPort returns the port a running signpost already points at, since
+// the app may be listening on it, or else the first free port from 8000;
+// 0 when there is none.
+func (a *App) pickAppPort() int {
+	if port := a.appPort(); port != 0 {
+		return port
+	}
+	for port := firstAppPort; port < firstAppPort+appPortTries; port++ {
+		if a.PortFree == nil || a.PortFree(port) {
+			return port
+		}
+	}
+	return 0
+}
+
+// portFree reports whether nothing on this machine is listening on port. It
+// tries to connect before it tries to listen: a program listening on every
+// address doesn't stop a second one listening on 127.0.0.1 alone.
+func portFree(port int) bool {
+	addr := net.JoinHostPort(loopback, strconv.Itoa(port))
+	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		conn.Close()
+		return false
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return false
+	}
+	l.Close()
+	return true
+}
+
+// routeReady waits for the proxy to learn the route to host, which takes it
+// a couple of seconds after the signpost starts. Until the app is running a
+// route answers 502 (nothing behind it), and a missing one answers 404. It
+// reports false only when the proxy still has no route at the end.
+func (a *App) routeReady(host string) bool {
+	if a.RouteStatus == nil || host == "" {
+		return true
+	}
+	var err error
+	for i := 0; i < routeTries; i++ {
+		var status int
+		if status, err = a.RouteStatus(host); err == nil && status != http.StatusNotFound {
+			return true
+		}
+		a.sleep(routeWait)
+	}
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "bothy: couldn't check that the proxy has a route to %s: %v\n", host, err)
+		return true
+	}
+	return false
+}
+
+// routeStatus asks the bothy proxy on this machine for https://host/ and
+// returns the HTTP status. It connects to 127.0.0.1 whatever host resolves
+// to, and checks the certificate as a browser would.
+func routeStatus(host string) (int, error) {
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, network, net.JoinHostPort(loopback, "443"))
+			},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Get("https://" + host + "/")
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+func (a *App) sleep(d time.Duration) {
+	if a.Sleep != nil {
+		a.Sleep(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+// started ends start and rebuild: it prints the app's addresses, after
+// waiting, for a Rust app, until the proxy has its route.
+func (a *App) started() int {
+	routed, host := true, ""
+	if a.port != 0 {
+		if _, hosts, ok := a.composePs(); ok && len(hosts) > 0 && hosts[0].Service == appService {
+			host = hosts[0].Host
+			routed = a.routeReady(host)
+		}
+	}
+	fmt.Fprintln(a.Stdout)
+	code := a.info()
+	if !routed {
+		fmt.Fprintf(a.Stderr, "bothy: the proxy has no route to %s, so that address won't work. Run bothy stop, then bothy start.\n", host)
+		return 1
+	}
+	return code
+}

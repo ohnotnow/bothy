@@ -21,6 +21,7 @@ func TestBuiltInSkills(t *testing.T) {
 	}
 	want := []string{
 		"claude/skills/bothy/SKILL.md",
+		"claude/skills/bothy/reference/rust/compose.dev.yml",
 		"claude/skills/bothy-lando-migrate/SKILL.md",
 		"claude/skills/bothy-lando-migrate/reference/compose.dev.yml",
 		"claude/skills/bothy-lando-migrate/reference/docker/custom_php.ini",

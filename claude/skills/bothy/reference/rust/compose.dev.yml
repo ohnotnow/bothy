@@ -1,0 +1,68 @@
+# Reference compose.dev.yml for a Laravel for Rust app under bothy.
+#
+# Local development for {{app}}.  This file is for developers: nothing here is
+# used by QA or production, which have their own deploy files.
+#
+# A Rust app runs on your Mac, not in a container: your editor builds it there
+# anyway, and the binary cargo makes is a Mac program.  So this file holds only
+# what the app needs around it: the database, and a "signpost" that tells the
+# bothy proxy where on your Mac the app is listening.
+#
+#   bothy start    (docker compose -f compose.dev.yml up -d, with SERVER_PORT set to a free port)
+#   bothy info     the app's address, the port it runs on, and the database's port
+#   bothy stop     (docker compose -f compose.dev.yml down: stops everything, keeps the database)
+#
+# The app answers at https://{{app}}.bothy.localhost once it is running on the
+# port `bothy start` printed.
+
+name: {{app}}-dev
+
+services:
+  appserver:
+    # The signpost.  This container does nothing at all: pause is the image
+    # Kubernetes uses to hold a pod open, one tiny program that sleeps, with no
+    # shell and nothing else in it.  It is here to carry the labels below,
+    # which is where the bothy proxy (traefik) reads its routes from.
+    # registry.k8s.io/pause:3.10.2, digest checked 2026-12-18
+    image: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
+    # host.docker.internal is your Mac, seen from inside Docker.  SERVER_PORT is
+    # the port the app listens on.  `bothy start` picks a free one (8000 if it
+    # can) and sets it for this file, whatever your .env says.
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.{{app}}.rule=Host(`{{app}}.bothy.localhost`)
+      - traefik.http.services.{{app}}.loadbalancer.server.url=http://host.docker.internal:${SERVER_PORT:-8000}
+    networks:
+      - bothy
+
+  database:
+    # mariadb because production's shared database server is mariadb 10.
+    # 10.11 is the last 10.x series; match the server's exact version if it differs.
+    image: mariadb:10.11
+    # bothy reads these to open a client, to import and export, and to tell
+    # the app where its database is.
+    environment:
+      MARIADB_DATABASE: laravel
+      MARIADB_USER: laravel
+      MARIADB_PASSWORD: laravel
+      MARIADB_ROOT_PASSWORD: root
+    volumes:
+      - database:/var/lib/mysql
+    # The app is on your Mac, so it reaches the database through this port.
+    # A random free one unless you pin it with BOTHY_FORWARD_DB_PORT in your
+    # own .env (compose reads it from there).  127.0.0.1 = this Mac only.
+    ports:
+      - "127.0.0.1:${BOTHY_FORWARD_DB_PORT:-}:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  database:
+
+networks:
+  # the shared network the bothy proxy watches; bothy creates it
+  bothy:
+    external: true

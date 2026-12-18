@@ -141,6 +141,27 @@ itself. You do not need to.
 npm runs on the Mac, not through bothy: run `npm` directly in the app's
 folder (but see the package-manager rule above).
 
+## Laravel for Rust apps
+
+A Rust app (a `Cargo.toml` in the app folder) runs on the developer's Mac,
+not in a container. Its `compose.dev.yml` has the database and a "signpost":
+an `appserver` service that does nothing but carry the proxy's labels, which
+point at the port on the Mac the app listens on. `bothy start` picks that
+port (8000, or the next free one) and `bothy info` shows it, and whether
+anything is listening there.
+
+- bothy can't run the app or its tests yet. `bothy artisan`, `test`, `mfs`,
+  `composer`, `shell` and `tinker` would try to run PHP in the signpost and
+  fail. If the app needs running, tell the developer; don't run `cargo run`
+  or `cargo test` yourself.
+- `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
+- To set a Rust app up for bothy, start from `reference/rust/compose.dev.yml`
+  beside this file and replace `{{app}}` with the folder's name. Leave any
+  compose file the app already has alone unless the developer says it can go.
+  The app needs `database-mysql` among laravel-rust's features in
+  `Cargo.toml`, and `middleware.trust_proxies(["*"]);` in `src/app.rs`, so
+  that its links are https behind the proxy.
+
 ## Checklist: a developer's machine
 
 Work through these when helping someone start on a bothy app:

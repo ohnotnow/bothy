@@ -75,14 +75,18 @@ func cmdStart(a *App, args []string) int {
 	if code := a.parseLan("start", args); code != 0 {
 		return code
 	}
+	if a.isRustApp() {
+		if code := a.prepareRust("start"); code != 0 {
+			return code
+		}
+	}
 	if code := a.ensureProxy(); code != 0 {
 		return code
 	}
 	if code := a.Run(compose("up", "-d", "--build", "--remove-orphans")); code != 0 || a.dryRun {
 		return code
 	}
-	fmt.Fprintln(a.Stdout)
-	return a.info()
+	return a.started()
 }
 
 func cmdStop(a *App, args []string) int {
@@ -109,14 +113,19 @@ func cmdRebuild(a *App, args []string) int {
 	if code := a.runAll(compose("down", "--remove-orphans"), compose("build", "--pull")); code != 0 {
 		return code
 	}
+	// after the down, so a Rust app's port is picked afresh
+	if a.isRustApp() {
+		if code := a.prepareRust("rebuild"); code != 0 {
+			return code
+		}
+	}
 	if code := a.ensureProxy(); code != 0 {
 		return code
 	}
 	if code := a.Run(compose("up", "-d", "--remove-orphans")); code != 0 || a.dryRun {
 		return code
 	}
-	fmt.Fprintln(a.Stdout)
-	return a.info()
+	return a.started()
 }
 
 func cmdDestroy(a *App, args []string) int {

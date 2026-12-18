@@ -201,6 +201,9 @@ func (a *App) info() int {
 	w := tabwriter.NewWriter(a.Stdout, 0, 0, 2, ' ', 0)
 	for _, h := range hosts {
 		extra := ""
+		if h.Service == appService && a.isRustApp() {
+			extra = a.macPortNote()
+		}
 		if h.Service != appService {
 			if l := a.s3Login(h.Service); l != "" {
 				extra = "  (" + l + ")"
@@ -223,6 +226,19 @@ func (a *App) info() int {
 	w.Flush()
 	a.bindNote(ps)
 	return 0
+}
+
+// macPortNote says where a Laravel for Rust app runs, for the line with its
+// address: on this Mac, on the port the signpost points at.
+func (a *App) macPortNote() string {
+	port := a.appPort()
+	if port == 0 {
+		return ""
+	}
+	if a.PortFree != nil && a.PortFree(port) {
+		return fmt.Sprintf("  (the app runs on this Mac, on port %d: nothing is listening there yet)", port)
+	}
+	return fmt.Sprintf("  (the app runs on this Mac, on port %d)", port)
 }
 
 // lanHost is the host info shows for ports open to the network: this
