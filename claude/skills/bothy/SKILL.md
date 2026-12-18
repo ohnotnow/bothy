@@ -147,13 +147,19 @@ A Rust app (a `Cargo.toml` in the app folder) runs on the developer's Mac,
 not in a container. Its `compose.dev.yml` has the database and a "signpost":
 an `appserver` service that does nothing but carry the proxy's labels, which
 point at the port on the Mac the app listens on. `bothy start` picks that
-port (8000, or the next free one) and `bothy info` shows it, and whether
-anything is listening there.
+port (8000, or the next free one), builds the app with cargo and starts it
+in the background, in a sandbox. `bothy info` shows the port and whether
+anything is listening there, and the app's output is in
+`target/bothy/app.log`.
 
-- bothy can't run the app or its tests yet. `bothy artisan`, `test`, `mfs`,
-  `composer`, `shell` and `tinker` would try to run PHP in the signpost and
-  fail. If the app needs running, tell the developer; don't run `cargo run`
-  or `cargo test` yourself.
+- After changing the app's Rust code, nothing changes in the running app
+  until it is rebuilt. Check your work with `bothy cargo check` or `bothy
+  cargo clippy`. Running the new code means `bothy start` again, which is
+  the developer's call like any other start.
+- bothy can't run the app's tests or its console commands yet. `bothy
+  artisan`, `test`, `mfs`, `composer`, `shell` and `tinker` would try to run
+  PHP in the signpost and fail. Tell the developer; don't run `cargo run` or
+  `cargo test` yourself.
 - `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
 - To set a Rust app up for bothy, start from `reference/rust/compose.dev.yml`
   beside this file and replace `{{app}}` with the folder's name. Leave any

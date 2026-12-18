@@ -1,0 +1,11 @@
+; Running the app itself: the program cargo built, started in the background by
+; bothy start. No build runs under these rules, so no dependency's build code
+; does either; what runs is the app, with the libraries compiled into it.
+; It may read its own .env, write to storage/, and talk and listen on this
+; machine only.
+(allow file-read* (literal (string-append (param "PROJECT") "/.env")))
+(allow file-write* (subpath (string-append (param "PROJECT") "/storage")))
+(allow system-socket)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))

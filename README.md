@@ -207,7 +207,7 @@ The dependency commands download crates but run none of their code, which is why
 
 bothy also passes cargo only the environment variables it needs (`PATH`, `HOME`, locale, terminal, `CARGO_*` and `RUST*` settings), leaving out anything named like a token, secret, password or credential. API keys in your shell don't reach dependency code.
 
-It refuses `run`, `test` and `bench` (they run the app, which needs its `.env` and database, and bothy can't do that for a Rust app yet), `fix` and `clippy --fix` (they compile and then rewrite your source), and commands that reach outside the app (`install`, `publish`, `login`, `new` ...).
+It refuses `run`, `test` and `bench` (they run the app's code, which needs its `.env` and database: `bothy start` runs the app, and bothy can't run its tests yet), `fix` and `clippy --fix` (they compile and then rewrite your source), and commands that reach outside the app (`install`, `publish`, `login`, `new` ...).
 
 A sandbox refusal can look like something else: "Operation not permitted" on a path, "too many open files", or a missing executable. When cargo fails, bothy says which rules it ran under, as a reminder.
 
@@ -219,16 +219,24 @@ A Rust app runs on your Mac, so its `compose.dev.yml` holds only the services ar
 
 - picks the port the app will listen on: 8000, or the next free one if something is using it. You never type the port, since you use the `bothy.localhost` address, so bothy ignores any `SERVER_PORT` in your shell or `.env`
 - starts the database and a "signpost": a container that does nothing but carry the labels telling the bothy proxy to send `https://<app>.bothy.localhost` to that port on your Mac
-- waits a few seconds for the proxy to pick the route up, and says so if it never does
+- builds the app with `cargo fetch` and `cargo build`, under the same rules as `bothy cargo`, in your terminal, so you see any compile error. If the build fails, the app isn't started
+- starts the program cargo built in the background and waits until it is listening, then for the proxy to have its route
 
 ```
-app       https://myapp.bothy.localhost  (the app runs on this Mac, on port 8000: nothing is listening there yet)
+The app's database is laravel on 127.0.0.1:54187 (bothy sets DATABASE_URL, whatever .env says)
+The app is running. Its output is in /Users/you/code/myapp/target/bothy/app.log
+
+app       https://myapp.bothy.localhost  (the app runs on this Mac, on port 8000)
 database  127.0.0.1:54187  (database laravel, user laravel, password laravel)
 ```
 
-bothy keeps no note of the port: `bothy info` reads it back from the signpost, and says whether anything is listening there. A second `bothy start` keeps the port, because the app may be running on it; `bothy stop` then `bothy start` picks afresh.
+The app runs in a sandbox of its own, narrower than a terminal's: it can read the app folder and its `.env`, write to `storage/`, and talk and listen on this Mac only, so it can reach its database but not the internet. It gets the same short list of environment variables as cargo, plus `SERVER_PORT`, `SERVER_HOST=127.0.0.1` and a `DATABASE_URL` built from the database container's own login and port. Everything else it needs belongs in `.env`. Closing the terminal doesn't stop it; `bothy stop` does, before it stops the database.
 
-bothy can't run the app itself yet, so nothing answers at that address until you run the app on that port. `start --lan` is refused for a Rust app for now: the app listens on `127.0.0.1` only.
+Rust is compiled, so an edit to the app's code does nothing until it is rebuilt: run `bothy start` again, which builds first and then swaps the running app for the new one. (A PHP edit takes effect on the next request.)
+
+bothy keeps no note of the port or of the app: `bothy info` reads the port back from the signpost, and `bothy stop` finds the app by asking the Mac which processes are running that app's program. A second `bothy start` keeps the port; `bothy stop` then `bothy start` picks afresh.
+
+Not there yet for a Rust app: `artisan`, `test`, `mfs`, `horizon` and `shell`, the app's output in `bothy logs`, rebuilding on change in `bothy watch`, `cshare`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
 
 ### Updating
 

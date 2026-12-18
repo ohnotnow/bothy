@@ -420,3 +420,30 @@ func TestRunHostOutlivesAnInterrupt(t *testing.T) {
 		t.Errorf("exit %d, want 0", code)
 	}
 }
+
+// The running app may read its own .env and write to storage/, and nothing
+// more of the app folder than cargo can.
+func TestSandboxRunRulesAreForTheAppOnly(t *testing.T) {
+	sandboxExec := needsSandboxExec(t)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", ".env.testing", "Cargo.toml", "storage/log"} {
+		writeFile(t, filepath.Join(project, name), "x\n")
+	}
+	can := func(redirect, name string) bool {
+		args := append(sandboxArgs(sandboxBase+sandboxRun, project, "/usr"), "/bin/sh", "-c", ": "+redirect+` "$0"`, filepath.Join(project, name))
+		return exec.Command(sandboxExec, args...).Run() == nil
+	}
+	for name, want := range map[string]bool{".env": true, ".env.testing": false, "Cargo.toml": true} {
+		if can("<", name) != want {
+			t.Errorf("reading %s: allowed %v, want %v", name, !want, want)
+		}
+	}
+	for name, want := range map[string]bool{"storage/log": true, ".env": false, "Cargo.toml": false} {
+		if can(">>", name) != want {
+			t.Errorf("writing %s: allowed %v, want %v", name, !want, want)
+		}
+	}
+}

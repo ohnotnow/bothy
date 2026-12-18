@@ -22,6 +22,8 @@ var (
 	sandboxDeps string
 	//go:embed sandbox/fmt.sb
 	sandboxFmt string
+	//go:embed sandbox/run.sb
+	sandboxRun string
 )
 
 // cargoRules is one set of sandbox rules, and what it allows in a few words.
@@ -99,6 +101,12 @@ func cmdCargo(a *App, args []string) int {
 		}
 		return 0
 	}
+	return a.runCargo(steps)
+}
+
+// runCargo runs each step in turn, in the sandbox on a Mac, and stops at the
+// first that fails.
+func (a *App) runCargo(steps []cargoStep) int {
 	if a.CargoPath == "" {
 		fmt.Fprintln(a.Stderr, "bothy: cargo isn't on your PATH")
 		return 1
@@ -143,46 +151,19 @@ type cargoStep struct {
 // the system temp folder, such as db-import's backups) and the target
 // folder. It returns a function that runs one step, and a cleanup.
 func (a *App) sandboxedCargo() (func(cargoStep) int, func(), error) {
-	project, err := filepath.EvalSymlinks(a.Dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, nil, err
-	}
-	home = realPath(home)
-	cargoHome := realPath(envOr("CARGO_HOME", filepath.Join(home, ".cargo")))
-	rustupHome := realPath(envOr("RUSTUP_HOME", filepath.Join(home, ".rustup")))
 	tmp, err := os.MkdirTemp("", "bothy-cargo-")
 	if err != nil {
 		return nil, nil, err
 	}
 	cleanup := func() { os.RemoveAll(tmp) }
 	tmp = realPath(tmp)
-	// cargo makes its target folder through a temporary sibling and a
-	// rename, which the rules don't allow, so it must exist first
-	target := filepath.Join(project, "target")
-	if err := os.MkdirAll(target, 0o755); err != nil {
+	params, target, err := a.sandboxParams(tmp)
+	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	xcode := "/usr"
-	if a.XcodeDir != nil {
-		xcode = a.XcodeDir()
-	}
-
 	env := cargoEnv(os.Environ())
 	env = append(env, "TMPDIR="+tmp+"/", "CARGO_TARGET_DIR="+target)
-	params := []string{
-		"-D", "HOME=" + home,
-		"-D", "PROJECT=" + project,
-		"-D", "CARGO_HOME=" + cargoHome,
-		"-D", "RUSTUP_HOME=" + rustupHome,
-		"-D", "TMP=" + tmp,
-		"-D", "TARGET=" + target,
-		"-D", "XCODE=" + xcode,
-	}
 	run := func(s cargoStep) int {
 		stepEnv := slices.Clone(env)
 		if s.rules != depsRules {
@@ -193,6 +174,42 @@ func (a *App) sandboxedCargo() (func(cargoStep) int, func(), error) {
 		return a.Host(stepEnv, a.SandboxExec, append(args, s.args...)...)
 	}
 	return run, cleanup, nil
+}
+
+// sandboxParams makes the app's target folder and returns the -D parameters
+// every rules file needs, for a run whose temp folder is tmp, and the target
+// folder. Every path has its symlinks resolved, as the rules match real paths.
+func (a *App) sandboxParams(tmp string) (params []string, target string, err error) {
+	project, err := filepath.EvalSymlinks(a.Dir)
+	if err != nil {
+		return nil, "", err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, "", err
+	}
+	home = realPath(home)
+	cargoHome := realPath(envOr("CARGO_HOME", filepath.Join(home, ".cargo")))
+	rustupHome := realPath(envOr("RUSTUP_HOME", filepath.Join(home, ".rustup")))
+	// cargo makes its target folder through a temporary sibling and a
+	// rename, which the rules don't allow, so it must exist first
+	target = filepath.Join(project, "target")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return nil, "", err
+	}
+	xcode := "/usr"
+	if a.XcodeDir != nil {
+		xcode = a.XcodeDir()
+	}
+	return []string{
+		"-D", "HOME=" + home,
+		"-D", "PROJECT=" + project,
+		"-D", "CARGO_HOME=" + cargoHome,
+		"-D", "RUSTUP_HOME=" + rustupHome,
+		"-D", "TMP=" + tmp,
+		"-D", "TARGET=" + target,
+		"-D", "XCODE=" + xcode,
+	}, target, nil
 }
 
 // cargoEnv keeps only the variables cargo and the build need from env, so

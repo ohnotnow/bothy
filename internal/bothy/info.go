@@ -136,16 +136,26 @@ func (p published) address(lan string) string {
 // It is a local development password, so printing it is fine. Returns "" if
 // it can't get all three.
 func (a *App) dbDetails() string {
+	db, user, password, ok := a.dbLogin()
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("database %s, user %s, password %s", db, user, password)
+}
+
+// dbLogin asks the database container for its database's name and the login
+// the app uses. ok is false if it can't get them.
+func (a *App) dbLogin() (db, user, password string, ok bool) {
 	script := `printf '%s\n%s\n%s\n' "$MARIADB_DATABASE" "$MARIADB_USER" "$MARIADB_PASSWORD"`
 	out, err := a.Output(compose("exec", "-T", dbService, "sh", "-c", script))
 	if err != nil {
-		return ""
+		return "", "", "", false
 	}
 	f := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	if len(f) != 3 || f[0] == "" || f[1] == "" {
-		return ""
+		return "", "", "", false
 	}
-	return fmt.Sprintf("database %s, user %s, password %s", f[0], f[1], f[2])
+	return f[0], f[1], f[2], true
 }
 
 // s3Login asks a service for the login of an S3 server (RustFS) running in

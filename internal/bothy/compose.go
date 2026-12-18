@@ -83,8 +83,18 @@ func cmdStart(a *App, args []string) int {
 	if code := a.ensureProxy(); code != 0 {
 		return code
 	}
-	if code := a.Run(compose("up", "-d", "--build", "--remove-orphans")); code != 0 || a.dryRun {
-		return code
+	up := compose("up", "-d", "--build", "--remove-orphans")
+	if a.port != 0 {
+		// a Rust app is started straight after, and needs its database ready
+		up = append(up, "--wait")
+	}
+	if code := a.Run(up); code != 0 || a.dryRun {
+		return a.dryRunApp(code)
+	}
+	if a.port != 0 {
+		if code := a.runApp(); code != 0 {
+			return code
+		}
 	}
 	return a.started()
 }
@@ -92,6 +102,9 @@ func cmdStart(a *App, args []string) int {
 func cmdStop(a *App, args []string) int {
 	if len(args) > 0 {
 		return a.usageError("stop takes no arguments")
+	}
+	if code := a.stopAppIn(a.Dir); code != 0 {
+		return code
 	}
 	return a.Run(compose("down", "--remove-orphans"))
 }
@@ -110,6 +123,9 @@ func cmdRebuild(a *App, args []string) int {
 	if code := a.parseLan("rebuild", args); code != 0 {
 		return code
 	}
+	if code := a.stopAppIn(a.Dir); code != 0 {
+		return code
+	}
 	if code := a.runAll(compose("down", "--remove-orphans"), compose("build", "--pull")); code != 0 {
 		return code
 	}
@@ -122,8 +138,17 @@ func cmdRebuild(a *App, args []string) int {
 	if code := a.ensureProxy(); code != 0 {
 		return code
 	}
-	if code := a.Run(compose("up", "-d", "--remove-orphans")); code != 0 || a.dryRun {
-		return code
+	up := compose("up", "-d", "--remove-orphans")
+	if a.port != 0 {
+		up = append(up, "--wait")
+	}
+	if code := a.Run(up); code != 0 || a.dryRun {
+		return a.dryRunApp(code)
+	}
+	if a.port != 0 {
+		if code := a.runApp(); code != 0 {
+			return code
+		}
 	}
 	return a.started()
 }
@@ -141,6 +166,9 @@ func cmdDestroy(a *App, args []string) int {
 			fmt.Fprintln(a.Stdout, "Nothing deleted.")
 			return 1
 		}
+	}
+	if code := a.stopAppIn(a.Dir); code != 0 {
+		return code
 	}
 	return a.Run(compose("down", "-v", "--remove-orphans"))
 }

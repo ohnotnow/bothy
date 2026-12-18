@@ -98,6 +98,16 @@ type App struct {
 	RouteStatus func(host string) (int, error)
 	// Sleep pauses between those checks; nil means time.Sleep.
 	Sleep func(time.Duration)
+	// Launch starts a program in the background, detached from the terminal,
+	// in the app folder, with env as its whole environment and its output
+	// going to the file at logPath. It returns a function that reports
+	// whether the program is still running. start uses it to run a Rust app.
+	Launch func(env []string, logPath, name string, args ...string) (running func() bool, err error)
+	// Pgrep returns the ids of the processes running exactly the program at
+	// path, with no arguments; nil means none.
+	Pgrep func(path string) []int
+	// Terminate asks a process to stop (SIGTERM).
+	Terminate func(pid int) error
 
 	dryRun bool
 	// bind is what start or rebuild set BOTHY_BIND to; "" for other commands.
@@ -197,6 +207,9 @@ func Main(args []string, skills fs.FS) int {
 		XcodeDir:    findXcodeDir,
 		PortFree:    portFree,
 		RouteStatus: routeStatus,
+		Launch:      launch(dir),
+		Pgrep:       pgrep,
+		Terminate:   terminate,
 	}
 	return a.Main(args)
 }
