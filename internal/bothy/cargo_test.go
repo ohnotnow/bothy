@@ -2,7 +2,10 @@ package bothy
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -286,10 +289,124 @@ func TestCargoRulesNetworkOnlyForDependencies(t *testing.T) {
 			t.Errorf("%s rules open the network", name)
 		}
 	}
-	if !strings.Contains(sandboxDeps, "(allow network-outbound)") {
-		t.Error("dependency rules don't open the network")
+	if !strings.Contains(sandboxDeps, `(remote ip "*:*")`) {
+		t.Error("dependency rules don't open the internet")
 	}
 	if !strings.Contains(sandboxBase, "(deny default)") {
 		t.Error("base rules don't deny by default")
+	}
+}
+
+// A bare (allow network-outbound) covers unix sockets as well as the
+// internet, and Docker's socket is one: anything that reaches it can mount
+// any folder of the Mac. So every rules file must say which addresses it means.
+func TestSandboxRulesNeverOpenEveryKindOfNetwork(t *testing.T) {
+	files, _ := filepath.Glob("sandbox/*.sb")
+	if len(files) == 0 {
+		t.Fatal("no rules files in sandbox/")
+	}
+	bare := regexp.MustCompile(`\(allow\s+network-outbound\s*\)`)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var code []string
+		for _, line := range strings.Split(string(b), "\n") {
+			before, _, _ := strings.Cut(line, ";")
+			code = append(code, before)
+		}
+		if bare.MatchString(strings.Join(code, "\n")) {
+			t.Errorf("%s allows network-outbound with no address filter", f)
+		}
+	}
+}
+
+// needsSandboxExec skips a test that runs the real rules where it can't: off
+// macOS, or inside another sandbox, where sandbox-exec refuses to start.
+func needsSandboxExec(t *testing.T) string {
+	t.Helper()
+	const path = "/usr/bin/sandbox-exec"
+	if runtime.GOOS != "darwin" || exec.Command(path, "-p", "(version 1)(allow default)", "/usr/bin/true").Run() != nil {
+		t.Skip("needs macOS's sandbox-exec, and not to be inside another sandbox")
+	}
+	return path
+}
+
+// sandboxArgs is sandbox-exec's arguments for rules, with every path the
+// rules ask for inside project.
+func sandboxArgs(rules, project, xcode string) []string {
+	return []string{"-p", rules,
+		"-D", "HOME=" + project, "-D", "PROJECT=" + project,
+		"-D", "CARGO_HOME=" + project + "/.cargo", "-D", "RUSTUP_HOME=" + project + "/.rustup",
+		"-D", "TMP=" + project + "/tmp", "-D", "TARGET=" + project + "/target", "-D", "XCODE=" + xcode}
+}
+
+// TestSandboxHidesEnvFiles runs the real rules through sandbox-exec: nothing
+// cargo runs may open .env or its relatives, .env.example stays readable,
+// and cargo fmt can't write to them either.
+func TestSandboxHidesEnvFiles(t *testing.T) {
+	sandboxExec := needsSandboxExec(t)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := []string{".env", ".env.testing", ".env.local", ".envrc"}
+	plain := []string{".env.example", "Cargo.toml"}
+	for _, name := range append(slices.Clone(secrets), plain...) {
+		writeFile(t, filepath.Join(project, name), "x\n")
+	}
+	// sh opens the file for reading (<) or appending (>>) and does nothing else
+	can := func(rules, redirect, name string) bool {
+		args := append(sandboxArgs(sandboxBase+rules, project, "/usr"), "/bin/sh", "-c", ": "+redirect+` "$0"`, filepath.Join(project, name))
+		return exec.Command(sandboxExec, args...).Run() == nil
+	}
+	for rulesName, rules := range map[string]string{"build": sandboxBuild, "deps": sandboxDeps, "fmt": sandboxFmt} {
+		for _, name := range secrets {
+			if can(rules, "<", name) {
+				t.Errorf("%s rules: %s is readable", rulesName, name)
+			}
+		}
+		for _, name := range plain {
+			if !can(rules, "<", name) {
+				t.Errorf("%s rules: %s isn't readable", rulesName, name)
+			}
+		}
+	}
+	for _, name := range secrets {
+		if can(sandboxFmt, ">>", name) {
+			t.Errorf("fmt rules: %s is writable", name)
+		}
+	}
+	if !can(sandboxFmt, ">>", "Cargo.toml") {
+		t.Error("fmt rules: can't write the app's own files")
+	}
+}
+
+// Crypto crates (ring, aws-lc-sys) compile assembly through cc. For a .S file
+// clang writes a temp file first, and inside the sandbox Apple's cc puts it
+// in the system temp folder whatever TMPDIR says. The build rules must let
+// it, or a from-scratch build of such a crate fails.
+func TestSandboxLetsCcCompileAssembly(t *testing.T) {
+	sandboxExec := needsSandboxExec(t)
+	if exec.Command("/usr/bin/xcrun", "--find", "clang").Run() != nil {
+		t.Skip("needs Xcode or its command line tools")
+	}
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, "x.S"), "#define X 1\n\t.text\n\t.globl _x\n_x:\n\tret\n")
+	for _, dir := range []string{"tmp", "target"} {
+		if err := os.Mkdir(filepath.Join(project, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := append(sandboxArgs(sandboxBase+sandboxBuild, project, findXcodeDir()), "/usr/bin/cc", "-c", "x.S", "-o", "target/x.o")
+	cmd := exec.Command(sandboxExec, args...)
+	cmd.Dir = project
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + project, "TMPDIR=" + project + "/tmp/"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("cc couldn't compile an assembly file under the build rules: %v\n%s", err, out)
 	}
 }

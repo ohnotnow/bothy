@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- `bothy cargo <args>` for Laravel for Rust apps: runs cargo on the Mac inside macOS's sandbox, with rules built into bothy. Dependency commands (`add`, `remove`, `update`, `fetch`) get the network and may write `Cargo.toml`, `Cargo.lock` and cargo's downloads; `fmt` may write the app's files; everything else (`build`, `check`, `clippy` ...) runs after a `cargo fetch`, with no network, writing only `target/`. None of them can read `.env` or the rest of your home folder, and each run gets a temp folder of its own. Cargo gets only the environment variables it needs. `run`, `test`, `fix` and commands that reach outside the app are refused for now. On Linux cargo runs unsandboxed, with a warning.
+- `bothy cargo <args>` for Laravel for Rust apps: runs cargo on the Mac inside macOS's sandbox, with rules built into bothy. Dependency commands (`add`, `remove`, `update`, `fetch`) get the network and may write `Cargo.toml`, `Cargo.lock` and cargo's downloads; `fmt` may write the app's files; everything else (`build`, `check`, `clippy` ...) runs after a `cargo fetch`, with no network, writing only `target/`. None of them can read `.env` (or its relatives, such as `.env.testing`) or the rest of your home folder, or reach Docker's socket, and each run gets a temp folder of its own. Cargo gets only the environment variables it needs. `run`, `test`, `fix` and commands that reach outside the app are refused for now. On Linux cargo runs unsandboxed, with a warning.
 - The `bothy` skill tells agents to use `bothy cargo` in a Rust app, and not to work round a refusal or a sandbox block.
 
 ## [0.13.0] - 2026-12-11

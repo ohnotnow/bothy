@@ -195,7 +195,7 @@ bothy --dry-run mfs
 
 ### Rust apps and bothy cargo
 
-A Laravel for Rust app is built on your Mac, not in a container: your editor's rust-analyzer builds it there anyway, and the binary cargo makes is a Mac program. Building runs code from the app's dependencies (build scripts and macros), so `bothy cargo` runs cargo inside macOS's own sandbox (`/usr/bin/sandbox-exec`), with rules built into bothy. Under every set of rules cargo can't read `.env`, `~/.ssh` or the rest of your home folder, can't write to `.git` or your editor settings, and can't start other apps. It gets a fresh temp folder of its own for each run.
+A Laravel for Rust app is built on your Mac, not in a container: your editor's rust-analyzer builds it there anyway, and the binary cargo makes is a Mac program. Building runs code from the app's dependencies (build scripts and macros), so `bothy cargo` runs cargo inside macOS's own sandbox (`/usr/bin/sandbox-exec`), with rules built into bothy. Under every set of rules cargo can't read `.env` (or its relatives, such as `.env.testing`), `~/.ssh` or the rest of your home folder, can't write to `.git` or your editor settings, and can't start other apps. It gets a fresh temp folder of its own for each run.
 
 | Commands | Network | Writes |
 | --- | --- | --- |

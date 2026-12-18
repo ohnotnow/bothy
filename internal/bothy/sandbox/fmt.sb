@@ -1,10 +1,10 @@
 ; cargo fmt: rustfmt rewrites the app's source and runs no dependency code.
 ; No network. It may write anywhere in the app except git's folder, editor
-; settings and .env.
+; settings and the .env files.
 (allow file-write* (subpath (param "PROJECT")))
 (deny file-write*
   (subpath (string-append (param "PROJECT") "/.git"))
   (subpath (string-append (param "PROJECT") "/.zed"))
   (subpath (string-append (param "PROJECT") "/.vscode"))
   (subpath (string-append (param "PROJECT") "/.idea"))
-  (literal (string-append (param "PROJECT") "/.env")))
+  (prefix (string-append (param "PROJECT") "/.env")))

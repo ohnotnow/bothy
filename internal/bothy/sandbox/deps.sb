@@ -2,7 +2,13 @@
 ; resolve versions and download crates, but run none of their code. So the
 ; network is open, and the writes are Cargo.toml, Cargo.lock and cargo's
 ; download folders.
-(allow network-outbound)
+;
+; The network here means the internet, plus the system's name lookup service.
+; An allow with no address after it would cover unix sockets too, and Docker's
+; socket is one: anything that reaches it can mount any folder of the Mac.
+(allow network-outbound
+  (remote ip "*:*")
+  (literal "/private/var/run/mDNSResponder"))
 (allow system-socket)
 (allow file-write*
   ; cargo writes Cargo.toml and Cargo.lock through a temporary sibling
