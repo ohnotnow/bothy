@@ -1,0 +1,4 @@
+; Compiling: build, check, clippy, doc and the like. This is where
+; dependency code runs (build scripts and macros), so: no network, and the
+; only writes are cargo's own output folder.
+(allow file-write* (subpath (param "TARGET")))

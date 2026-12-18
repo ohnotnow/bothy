@@ -1,13 +1,14 @@
 ---
 name: bothy
-description: Working in a Laravel app that runs under bothy (a compose.dev.yml in the project folder, no .lando.yml in use). Use when you need to run artisan, composer, tests or tinker in such an app, or when setting up a developer's machine for one.
+description: Working in a Laravel app that runs under bothy (a compose.dev.yml in the project folder, no .lando.yml in use), PHP or Laravel for Rust. Use when you need to run artisan, composer, cargo, tests or tinker in such an app, or when setting up a developer's machine for one.
 ---
 
 # bothy
 
 bothy is a small wrapper over `docker compose -f compose.dev.yml`. Each
 command is one compose call, apart from `assets` and `watch`, which run npm
-on the Mac, and `cshare`, which runs cloudflared there;
+on the Mac, `cargo`, which runs cargo there in a sandbox, and `cshare`,
+which runs cloudflared there;
 `bothy --dry-run <command>` prints the exact docker command instead of
 running it.
 
@@ -43,8 +44,19 @@ running it.
   and supply-chain settings, such as their global `CLAUDE.md`. This skill
   deliberately has none. If you find none either, say so to the developer
   before going ahead, rather than guessing at settings.
+- **In a Laravel for Rust app (a `Cargo.toml` in the app folder), run cargo
+  only as `bothy cargo <args>`, never bare `cargo`.** bothy runs it in a
+  macOS sandbox that keeps dependency code away from the network (except
+  for `add`, `remove`, `update` and `fetch`) and from the developer's
+  files. If `bothy cargo` refuses a command (`run`, `test`, `fix`,
+  `clippy --fix`, `install` and others), tell the developer; don't run it
+  with bare `cargo` instead. Fix what clippy reports by editing the code.
+  If a command fails with "Operation not permitted", "too many open files"
+  or a missing file that does exist, the sandbox may have blocked it: tell
+  the developer what failed rather than working round it.
 - Run bothy from the app's top folder. It refuses to run anywhere without a
-  `compose.dev.yml`, and does not search parent folders.
+  `compose.dev.yml` (`bothy cargo` without a `Cargo.toml`), and does not
+  search parent folders.
 - Run things inside the stack through bothy, not raw `docker` or
   `docker compose`.
 - **Never read, copy or print mkcert's `rootCA-key.pem`** (in the folder
@@ -58,6 +70,7 @@ running it.
 | --- | --- |
 | `bothy artisan <args>` | `php artisan <args>` in `appserver` |
 | `bothy composer <args>` | `composer <args>` in `appserver` |
+| `bothy cargo <args>` | `cargo <args>` on the Mac in a sandbox, for a Laravel for Rust app: `build`, `check`, `clippy`, `fmt`, `add`, `update` and the like |
 | `bothy test [args]` | `php artisan test [args]` |
 | `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]` |
 | `bothy pest [args]` | `vendor/bin/pest [args]`, for Pest's own flags; `bothy pest --help` lists them |

@@ -1,6 +1,6 @@
 # Technical Overview
 
-Last updated: 2026-11-30
+Last updated: 2026-12-18
 
 ## What This Is
 
@@ -13,7 +13,7 @@ The README covers what each command does for a user. This file covers how the co
 - Go 1.27 (`go.mod` says 1.27.3; releases are built with the latest stable Go)
 - One dependency: `github.com/mattn/go-isatty` (terminal detection)
 - Standard library only for flags (`flag.FlagSet`), HTTP, gzip and tests
-- At run time it shells out to `docker`, and where needed `mkcert`, `npm`, `git` and `cloudflared`
+- At run time it shells out to `docker`, and where needed `mkcert`, `npm`, `git`, `cloudflared`, and `cargo` through `/usr/bin/sandbox-exec`
 
 ## Directory Structure
 
@@ -24,6 +24,7 @@ claude/skills/           The agent skills built into the binary
   bothy/                   working in an app run by bothy
   bothy-lando-migrate/     moving an app off lando, with reference/ files it copies
 internal/bothy/          All the code, one package
+  sandbox/                 the macOS sandbox rules bothy cargo runs under, built into the binary
 Makefile                 make install: build from a clone, stamped as a source build
 .github/workflows/release.yml   Test, build four binaries and publish on a v*.*.* tag
 ```
@@ -33,7 +34,7 @@ Makefile                 make install: build from a clone, stamped as a source b
 `bothy.Main` (`app.go`) builds an `App` and calls `App.Main`, which parses the one global flag (`--dry-run`), looks the command up in the `commands` table and calls its `cmdX(a *App, args []string) int`. The return value is the exit code.
 
 - **The `commands` table in `app.go` is the list of commands.** Each row has the name, usage, help summary, whether it needs a `compose.dev.yml` in the current folder, and the function. Help is printed from it.
-- **`App` holds everything that touches the outside world as a field:** `Run`, `Output` and `Pipe` run docker three ways (attached, captured, redirected); `Mkcert`, `Npm`, `Git` and `Cloudflared` run those tools and are nil when one isn't installed; `Now`, `LanAddress` and `TryBinary` are swappable for the same reason. Tests replace them.
+- **`App` holds everything that touches the outside world as a field:** `Run`, `Output` and `Pipe` run docker three ways (attached, captured, redirected); `Mkcert`, `Npm`, `Git` and `Cloudflared` run those tools and are nil when one isn't installed; `Host` runs any program on the Mac with a given environment (`bothy cargo` uses it), with `CargoPath`, `SandboxExec`, `GOOS` and `XcodeDir` beside it; `Now`, `LanAddress` and `TryBinary` are swappable for the same reason. Tests replace them.
 - **`--dry-run` swaps `App.Run` for a function that prints the docker command.** Commands that do more than call `Run` check `a.dryRun` themselves and print what they would do.
 - **`App.Interactive` is true when stdin and stdout are both terminals.** Without a terminal, `compose exec` gets `-T`, and nothing prompts: a command either carries on with a warning or refuses, depending on what is at stake.
 
@@ -57,7 +58,8 @@ bothy keeps no record of what is running. `ls`, `poweroff`, `info` and `volumes`
 What it does write:
 
 - **Its config folder** (`os.UserConfigDir()/bothy`, on a Mac `~/Library/Application Support/bothy`): `proxy-compose.yml`, `traefik-dynamic.yml` and `certs/`. All three are rewritten or renewed by `start`, so hand edits don't last.
-- **The system temp folder:** the backup `db-import` takes before a wipe.
+- **The system temp folder:** the backup `db-import` takes before a wipe, and a fresh folder for each `bothy cargo` run, removed when it ends.
+- **The app's `target/` folder:** `bothy cargo` creates it before running cargo.
 - **`~/.claude/skills/`:** only through `install-skills`.
 - **The app's `.gitignore` and `.dockerignore`:** only when `db-export` or `db-import` asks and the developer says yes.
 
@@ -87,6 +89,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 | `ci.go` | `ci`: the five checks, the `bothy_ci` database and user, the summary |
 | `watch.go` | `assets` and `watch`: npm on the host, polling `resources/` |
 | `cshare.go` | `cshare`: a Cloudflare quick tunnel to the app server's loopback port |
+| `cargo.go`, `sandbox/*.sb` | `cargo`: which rules each cargo command gets, the sandbox's paths and temp folder, the filtered environment |
 | `projects.go`, `volumes.go` | `ls`, `poweroff`, `volumes` |
 | `skills.go` | `install-skills`, and the skills line in `version` |
 | `update.go` | `version`, `self-update`, the release lookup and the binary swap |
@@ -104,6 +107,8 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 - **`self-update` refuses dev and source builds, verifies the download against `SHA256SUMS`, renames the new binary into place, runs it once and puts the old one back if that fails.** macOS kills a binary overwritten in place, hence the rename (the Makefile does the same).
 - **`install-skills` never deletes and never prompts without a terminal.** An optional skill is only added with `--all`, then kept up to date by plain runs.
 - **`cshare` is the one command that puts an app on the public internet.** It refuses without a terminal, takes only email addresses (each becomes cloudflared's `--allowed-mail`), always tunnels to `127.0.0.1`, and runs in the foreground so ctrl-c ends the share. bothy passes cloudflared's output through and doesn't read the address from it.
+- **`bothy cargo` runs `sandbox-exec -p <rules> -D NAME=value ... cargo <args>`.** The rules are `sandbox/base.sb` followed by `build.sb`, `deps.sb` or `fmt.sb`; Seatbelt reads them in order and a later rule wins. Every path passed with `-D` has its symlinks resolved, because the rules match real paths (`/private/var`, not `/var`). Builds get `CARGO_NET_OFFLINE=true` after a `cargo fetch` under the dependency rules. `CARGO_TARGET_DIR` is always `<app>/target`, and the folder must exist first: cargo makes it through a temporary sibling and a rename, which the rules refuse. `cargo add` writes `Cargo.toml` the same way, hence the `(prefix ".../Cargo.")` rule. On macOS a missing sandbox-exec is a refusal, never an unsandboxed run; on any other system cargo runs unsandboxed with a warning.
+- **Seatbelt's refusals are misleading,** so try a rule change by hand, inside and outside the sandbox, before trusting it. Seen while writing the rules: blocked file watching shows as "EMFILE: too many open files", a blocked `open` as "kLSNoExecutableErr: The executable is missing", an unreadable `~/.config/git/ignore` as a cargo fingerprint error, and xcrun's blocked cache file as a "couldn't create cache file" warning on every build. Cargo replays a cached warning on later builds, so touch a file to see whether one is really gone. A quick probe: `sandbox-exec -p "$(cat base.sb build.sb)" -D ... /bin/sh -c '( : < .env ) && echo allowed'`.
 - **Terminal detection uses go-isatty,** because `/dev/null` is a character device and fools a plain stat check.
 - **Port checks ask Docker,** because macOS refuses an ordinary user a test bind below port 1024.
 
@@ -111,6 +116,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 
 - Framework: the standard `testing` package, nothing else
 - Pattern: `fakeApp` (`app_test.go`) builds an `App` in a temp folder with fake `Run`, `Output` and `Mkcert`, and returns the recorded docker calls with the stdout and stderr buffers. Tests call `a.Main([]string{...})` and assert on the docker arguments, the output and the files left behind. No test needs Docker.
+- `cargoApp` (`cargo_test.go`) records `Host` calls instead of running cargo, so the cargo tests need neither cargo nor a Mac. They check the rules, arguments and environment bothy passes, not what Seatbelt does with them: that was checked by hand (see above).
 - Helpers: `fakeOutput` (answers `docker compose ls` with the proxy running), `withPipe` and `importApp` (`database_test.go`), `fstest.MapFS` standing in for the embedded skills (`skills_test.go`)
 - `main_test.go` lists the real embedded skill files, so a stray or missing one fails
 - Run: `go vet ./...` and `go test ./...`; `staticcheck ./...` and `govulncheck ./...` if installed

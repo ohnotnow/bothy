@@ -147,7 +147,7 @@ If you still use lando, its proxy holds ports 80 and 443. Run `lando poweroff` f
 
 ## Usage
 
-bothy only runs in a folder with a `compose.dev.yml`. It doesn't look in parent folders.
+bothy only runs in a folder with a `compose.dev.yml` (`bothy cargo` needs a `Cargo.toml` instead). It doesn't look in parent folders.
 
 | Command | What it runs |
 | --- | --- |
@@ -160,6 +160,7 @@ bothy only runs in a folder with a `compose.dev.yml`. It doesn't look in parent 
 | `bothy artisan <args>` | `php artisan <args>` in the `appserver` container |
 | `bothy tinker` | `php artisan tinker` |
 | `bothy composer <args>` | `composer <args>` in `appserver` |
+| `bothy cargo <args>` | `cargo <args>` on this machine, inside a macOS sandbox, for a Laravel for Rust app (see [Rust apps and bothy cargo](#rust-apps-and-bothy-cargo)) |
 | `bothy test [args]` | `php artisan test [args]` |
 | `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]` |
 | `bothy pest [args]` | `vendor/bin/pest [args]`, so Pest's own flags and `bothy pest --help` work |
@@ -191,6 +192,26 @@ Put `--dry-run` before any command to see the docker commands without running th
 ```bash
 bothy --dry-run mfs
 ```
+
+### Rust apps and bothy cargo
+
+A Laravel for Rust app is built on your Mac, not in a container: your editor's rust-analyzer builds it there anyway, and the binary cargo makes is a Mac program. Building runs code from the app's dependencies (build scripts and macros), so `bothy cargo` runs cargo inside macOS's own sandbox (`/usr/bin/sandbox-exec`), with rules built into bothy. Under every set of rules cargo can't read `.env`, `~/.ssh` or the rest of your home folder, can't write to `.git` or your editor settings, and can't start other apps. It gets a fresh temp folder of its own for each run.
+
+| Commands | Network | Writes |
+| --- | --- | --- |
+| `add`, `remove`, `update`, `fetch`, `generate-lockfile` | on | `Cargo.toml`, `Cargo.lock` and cargo's download folders in `~/.cargo` |
+| `fmt` | off | the app's files, except `.git`, `.env` and editor settings |
+| everything else (`build`, `check`, `clippy`, `doc` ...) | off | `target/` only |
+
+The dependency commands download crates but run none of their code, which is why they are the only ones with the network. Before a build, bothy runs `cargo fetch` under the dependency rules, so the build itself needs no network.
+
+bothy also passes cargo only the environment variables it needs (`PATH`, `HOME`, locale, terminal, `CARGO_*` and `RUST*` settings), leaving out anything named like a token, secret, password or credential. API keys in your shell don't reach dependency code.
+
+It refuses `run`, `test` and `bench` (they run the app, which needs its `.env` and database, and bothy can't do that for a Rust app yet), `fix` and `clippy --fix` (they compile and then rewrite your source), and commands that reach outside the app (`install`, `publish`, `login`, `new` ...).
+
+A sandbox refusal can look like something else: "Operation not permitted" on a path, "too many open files", or a missing executable. When cargo fails, bothy says which rules it ran under, as a reminder.
+
+On Linux there is no sandbox-exec, so `bothy cargo` runs cargo unsandboxed and says so.
 
 ### Updating
 

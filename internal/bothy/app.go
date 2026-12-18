@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -74,6 +75,20 @@ type App struct {
 	Skills fs.FS
 	// ClaudeDir is where install-skills puts the skills (~/.claude).
 	ClaudeDir string
+	// GOOS is the operating system bothy runs on (runtime.GOOS). bothy cargo
+	// sandboxes cargo only on macOS ("darwin").
+	GOOS string
+	// CargoPath is cargo's path; "" when it isn't on PATH.
+	CargoPath string
+	// SandboxExec is macOS's /usr/bin/sandbox-exec; "" when it is missing.
+	SandboxExec string
+	// Host runs a program on this machine in the app folder, attached to the
+	// terminal, with env as its whole environment, and returns its exit code.
+	// Used by bothy cargo.
+	Host func(env []string, name string, args ...string) int
+	// XcodeDir returns the developer tools folder the linker reads from (the
+	// Xcode app or the Command Line Tools); nil means /usr.
+	XcodeDir func() string
 
 	dryRun bool
 	// bind is what start or rebuild set BOTHY_BIND to; "" for other commands.
@@ -101,6 +116,7 @@ func init() {
 		{"artisan", "<args>", "run php artisan in the app container", true, cmdArtisan},
 		{"tinker", "", "open tinker", true, cmdTinker},
 		{"composer", "<args>", "run composer in the app container", true, cmdComposer},
+		{"cargo", "<args>", "run cargo on this machine in a macOS sandbox (Laravel for Rust apps)", false, cmdCargo},
 		{"test", "[args]", "run the tests", true, cmdTest},
 		{"testf", "<filter> [args]", "run the tests matching a filter", true, cmdTestf},
 		{"pest", "[args]", "run vendor/bin/pest in the app container", true, cmdPest},
@@ -162,6 +178,11 @@ func Main(args []string, skills fs.FS) int {
 		TryBinary:   tryBinary,
 		Skills:      skills,
 		ClaudeDir:   DefaultClaudeDir(),
+		GOOS:        runtime.GOOS,
+		CargoPath:   findCargo(),
+		SandboxExec: findSandboxExec(),
+		Host:        runHost(dir),
+		XcodeDir:    findXcodeDir,
 	}
 	return a.Main(args)
 }

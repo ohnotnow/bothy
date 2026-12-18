@@ -1,0 +1,15 @@
+; Changing and downloading dependencies: add, remove, update, fetch. These
+; resolve versions and download crates, but run none of their code. So the
+; network is open, and the writes are Cargo.toml, Cargo.lock and cargo's
+; download folders.
+(allow network-outbound)
+(allow system-socket)
+(allow file-write*
+  ; cargo writes Cargo.toml and Cargo.lock through a temporary sibling
+  ; (Cargo.tomlrtuBr2) that it renames over the real one
+  (prefix (string-append (param "PROJECT") "/Cargo."))
+  (subpath (string-append (param "CARGO_HOME") "/registry"))
+  (subpath (string-append (param "CARGO_HOME") "/git"))
+  (literal (string-append (param "CARGO_HOME") "/.package-cache"))
+  (literal (string-append (param "CARGO_HOME") "/.package-cache-mutate"))
+  (literal (string-append (param "CARGO_HOME") "/.global-cache")))
