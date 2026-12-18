@@ -410,3 +410,13 @@ func TestSandboxLetsCcCompileAssembly(t *testing.T) {
 		t.Errorf("cc couldn't compile an assembly file under the build rules: %v\n%s", err, out)
 	}
 }
+
+// Ctrl-c reaches bothy as well as the program it runs. bothy has to outlive
+// that program, or what it does afterwards (removing cargo's temp folder)
+// never happens. Here the program itself interrupts bothy, which is this test.
+func TestRunHostOutlivesAnInterrupt(t *testing.T) {
+	code := runHost(t.TempDir())(os.Environ(), "/bin/sh", "-c", "kill -INT $PPID && sleep 0.2")
+	if code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+}

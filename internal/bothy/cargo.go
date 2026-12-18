@@ -254,14 +254,15 @@ func findXcodeDir() string {
 }
 
 // runHost runs a program on this machine in dir, attached to the terminal,
-// with env as its whole environment, and returns its exit code.
+// with env as its whole environment, and returns its exit code. Like docker,
+// it runs to its end even if ctrl-c interrupts it, so bothy can tidy up after.
 func runHost(dir string) func(env []string, name string, args ...string) int {
 	return func(env []string, name string, args ...string) int {
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
 		cmd.Env = env
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		return exitCode(filepath.Base(name), cmd.Run())
+		return runToEnd(filepath.Base(name), cmd)
 	}
 }
 
