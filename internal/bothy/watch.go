@@ -174,6 +174,12 @@ func (a *App) restartApp() {
 		return
 	}
 	a.port = port
+	// an app that start --lan opened to the network stays open: bothy keeps
+	// no note of it, so it asks whether the running copy answers there
+	a.bind = loopback
+	if a.LanOpen != nil && a.LanOpen(port) {
+		a.bind = anyAddr
+	}
 	a.runApp()
 }
 

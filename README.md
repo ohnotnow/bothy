@@ -275,7 +275,9 @@ The tests never see your development database. bothy points them at a database o
 
 The test programs are built first, under the same rules as `bothy cargo build`. Running them then gets what the running app gets: `.env` (or `.env.testing` when the app has one), `storage/` and this Mac's network.
 
-Not there yet for a Rust app: `shell`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
+The commands that run PHP in the app container have nothing to run in a Rust app, so each says what to use in its place: `composer` (`bothy cargo add` and friends), `pest` (`bothy test`), `lint` and `pint` (`bothy cargo fmt` and `bothy cargo clippy`), `ci`, `shell` and `tinker`.
+
+Not there yet for a Rust app: a way for the app to reach the internet, for single sign-on or an outside mail service. It can reach only your Mac.
 
 ### If the sandbox gets in the way
 
@@ -336,6 +338,8 @@ By default an app's ports are only reachable from your own Mac. To try it from a
 `--lan` works by setting `BOTHY_BIND=0.0.0.0` for compose, and the app's `compose.dev.yml` decides which ports follow it (see [below](#the-composedevyml-bothy-expects)). Without `--lan`, bothy sets `BOTHY_BIND=127.0.0.1`, so a value left in your shell or the app's `.env` can't open anything. Other services, the database included, stay on loopback. If you want one of them on the network, change its line in `compose.dev.yml` yourself.
 
 The `*.bothy.localhost` addresses only work on your own Mac, so from another device use your Mac's address and the port `bothy info` shows for `appserver`.
+
+A Rust app runs on your Mac, so for one `--lan` makes the app itself listen on every interface, not `127.0.0.1` alone, under sandbox rules that allow it. What it may connect to stays this Mac only. `bothy info` shows the address to use, such as `http://192.168.1.20:8000`. If `bothy watch` restarts the app it stays open, and the next `bothy start` without `--lan` closes it. The app has to be running with `APP_ENV=local`: in any other environment Laravel for Rust answers "400 Bad Request" to an address that isn't the one in `APP_URL`, which goes for `bothy cshare`'s address as well.
 
 `bothy info` marks any port published on every interface "(open to the network)" and shows it on your Mac's address on the local network, the one another device on the same Wi-Fi would use. It picks the first private address on an interface that is up, passing over VPN tunnels (Tailscale's too) and virtual machine bridges, and shows `127.0.0.1` if it finds none. `start` warns if something is open without `--lan`, which usually means a line in `compose.dev.yml` that leaves out the address.
 

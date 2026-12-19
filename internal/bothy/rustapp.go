@@ -105,11 +105,16 @@ func (a *App) runApp() int {
 		return 1
 	}
 	dbURL, where := a.databaseURL()
-	env, argv, code := a.sandboxedApp(sandboxRun, binary, tmp, dbURL)
+	// with --lan the app listens on every address of this Mac, not 127.0.0.1
+	rules, host := sandboxRun, loopback
+	if a.bind == anyAddr {
+		rules, host = sandboxRun+sandboxLan, anyAddr
+	}
+	env, argv, code := a.sandboxedApp(rules, binary, tmp, dbURL)
 	if code != 0 {
 		return code
 	}
-	env = append(env, fmt.Sprintf("%s=%d", portEnv, a.port), "SERVER_HOST="+loopback)
+	env = append(env, fmt.Sprintf("%s=%d", portEnv, a.port), "SERVER_HOST="+host)
 	if dbURL != "" {
 		fmt.Fprintf(a.Stdout, "The app's database is %s (bothy sets DATABASE_URL, whatever .env says)\n", where)
 	}
@@ -125,11 +130,14 @@ func (a *App) runApp() int {
 			return 1
 		}
 		if a.PortFree != nil && !a.PortFree(a.port) {
-			sandbox := ""
-			if a.noSandbox {
-				sandbox = ", with no sandbox until the next bothy start or stop"
+			how := ""
+			if host == anyAddr {
+				how = ", open to the network"
 			}
-			fmt.Fprintf(a.Stdout, "The app is running%s. Its output is in %s\n", sandbox, logPath)
+			if a.noSandbox {
+				how += ", with no sandbox until the next bothy start or stop"
+			}
+			fmt.Fprintf(a.Stdout, "The app is running%s. Its output is in %s\n", how, logPath)
 			return 0
 		}
 		a.sleep(appWait)

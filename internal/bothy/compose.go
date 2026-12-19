@@ -79,7 +79,7 @@ func cmdStart(a *App, args []string) int {
 		return code
 	}
 	if a.isRustApp() {
-		if code := a.prepareRust("start"); code != 0 {
+		if code := a.prepareRust(); code != 0 {
 			return code
 		}
 	}
@@ -134,7 +134,7 @@ func cmdRebuild(a *App, args []string) int {
 	}
 	// after the down, so a Rust app's port is picked afresh
 	if a.isRustApp() {
-		if code := a.prepareRust("rebuild"); code != 0 {
+		if code := a.prepareRust(); code != 0 {
 			return code
 		}
 	}

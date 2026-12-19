@@ -248,6 +248,9 @@ func (a *App) macPortNote() string {
 	if a.PortFree != nil && a.PortFree(port) {
 		return fmt.Sprintf("  (the app runs on this Mac, on port %d: nothing is listening there yet)", port)
 	}
+	if a.LanOpen != nil && a.LanOpen(port) && a.LanAddress != nil {
+		return fmt.Sprintf("  (the app runs on this Mac, on port %d, open to the network at http://%s:%d)", port, a.LanAddress(), port)
+	}
 	return fmt.Sprintf("  (the app runs on this Mac, on port %d)", port)
 }
 
@@ -277,6 +280,9 @@ func (a *App) bindNote(ps []published) {
 		if p.Open && !slices.Contains(open, p.Service) {
 			open = append(open, p.Service)
 		}
+	}
+	if a.bind == anyAddr && a.port != 0 {
+		open = append(open, "the app") // a Rust app, which listens on the Mac itself
 	}
 	list := strings.Join(open, ", ")
 	switch {

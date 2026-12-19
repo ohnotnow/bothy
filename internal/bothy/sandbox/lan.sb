@@ -1,0 +1,5 @@
+; bothy start --lan: on top of run.sb, the app may listen on every network
+; address of this Mac, so another device on the local network can open it.
+; What it may connect to is unchanged: this Mac only.
+(allow network-bind (local ip "*:*"))
+(allow network-inbound (local ip "*:*"))

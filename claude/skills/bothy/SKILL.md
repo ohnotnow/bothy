@@ -183,7 +183,9 @@ of it: in a Rust app `appserver` means the app, not the signpost.
   developer's data is never touched, and they need the stack up. Don't run
   `cargo test` or `cargo run` yourself.
 - `bothy composer`, `shell`, `tinker`, `pest`, `lint` and `ci` are for PHP
-  apps: in a Rust app they would try to run PHP in the signpost and fail.
+  apps. In a Rust app each stops and says what to use in its place:
+  `bothy cargo add` for packages, `bothy test` for tests, `bothy cargo fmt`
+  and `bothy cargo clippy` for style and checks.
 - `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
 - To set a Rust app up for bothy, start from `reference/rust/compose.dev.yml`
   beside this file and replace `{{app}}` with the folder's name. Leave any

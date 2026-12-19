@@ -166,15 +166,70 @@ func TestRustStartKeepsARunningSignpostsPort(t *testing.T) {
 	}
 }
 
-func TestRustStartRefusesLan(t *testing.T) {
+// With --lan the app itself listens on every address of the Mac, under rules
+// that let it; without, on 127.0.0.1 alone.
+func TestRustStartLanOpensTheAppToTheNetwork(t *testing.T) {
 	for _, cmd := range []string{"start", "rebuild"} {
-		a, _, _ := rustApp(t)
-		if code := a.Main([]string{cmd, "--lan"}); code != 1 {
-			t.Errorf("%s --lan: exit %d, want 1", cmd, code)
+		a, _, f := rustApp(t)
+		withDatabase(a)
+		if code := a.Main([]string{cmd, "--lan"}); code != 0 {
+			t.Fatalf("%s --lan: exit %d, stderr %q", cmd, code, errText(a))
 		}
-		if !strings.Contains(errText(a), "--lan doesn't work for a Laravel for Rust app yet") {
-			t.Errorf("%s --lan: stderr %q", cmd, errText(a))
+		if got, _ := envValue(f.launchEnv, "SERVER_HOST"); got != "0.0.0.0" {
+			t.Errorf("%s --lan: SERVER_HOST=%q", cmd, got)
 		}
+		if f.launchArgs[2] != sandboxBase+sandboxRun+sandboxLan {
+			t.Errorf("%s --lan: the app didn't get the rules that let it listen on the network", cmd)
+		}
+		for _, want := range []string{"The app is running, open to the network", "Open to the network until the next start without --lan: the app."} {
+			if !strings.Contains(outText(a), want) {
+				t.Errorf("%s --lan: stdout lacks %q: %q", cmd, want, outText(a))
+			}
+		}
+	}
+}
+
+func TestRustInfoShowsTheNetworkAddressOfAnOpenApp(t *testing.T) {
+	a, _, _ := rustApp(t)
+	a.Output = fakeOutput(signpostPs("8000"))
+	a.PortFree = func(int) bool { return false }
+	a.LanOpen = func(int) bool { return true }
+	a.LanAddress = func() string { return "192.0.2.20" }
+	if code := a.Main(words("info")); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(outText(a), "open to the network at http://192.0.2.20:8000") {
+		t.Errorf("stdout %q", outText(a))
+	}
+}
+
+// These run PHP in the app container, which in a Rust app is a signpost
+// with nothing in it, so bothy says what to use.
+func TestPhpOnlyCommandsSayWhatToUseInARustApp(t *testing.T) {
+	cases := map[string]string{
+		"composer require x/y": "bothy cargo add",
+		"tinker":               "tinker is not supported by Laravel for Rust (yet)",
+		"shell":                "no app container",
+		"ssh":                  "no app container",
+		"pest --filter x":      "bothy test",
+		"lint":                 "bothy cargo fmt",
+		"pint --test":          "bothy cargo fmt",
+		"ci":                   "bothy cargo clippy",
+	}
+	for args, want := range cases {
+		t.Run(args, func(t *testing.T) {
+			a, calls, f := rustApp(t)
+			withDatabase(a)
+			if code := a.Main(words(args)); code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
+			if len(*calls) != 0 || len(f.cargo) != 0 {
+				t.Errorf("docker ran %q, cargo %q", *calls, f.cargo)
+			}
+			if !strings.Contains(errText(a), want) {
+				t.Errorf("stderr %q, want it to mention %q", errText(a), want)
+			}
+		})
 	}
 }
 
@@ -876,5 +931,19 @@ func TestRustHorizonRunsTheQueueWorker(t *testing.T) {
 	}
 	if len(*calls) != 0 || len(f.ran) != 1 || f.ran[0].args[len(f.ran[0].args)-1] != "queue:work" {
 		t.Errorf("docker ran %q, ran %q", *calls, f.ran)
+	}
+}
+
+// bothy keeps no note that start --lan opened the app, so before a restart
+// watch asks whether the running copy answers on the network, and keeps it so.
+func TestRustWatchKeepsAnOpenAppOpen(t *testing.T) {
+	for _, open := range []bool{true, false} {
+		a, f, _, _ := watchingApp(t)
+		a.LanOpen = func(int) bool { return open }
+		a.restartApp()
+		want := map[bool]string{true: "0.0.0.0", false: "127.0.0.1"}[open]
+		if got, _ := envValue(f.launchEnv, "SERVER_HOST"); got != want {
+			t.Errorf("open %v: SERVER_HOST=%q, want %q", open, got, want)
+		}
 	}
 }

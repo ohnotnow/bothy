@@ -98,6 +98,10 @@ type App struct {
 	// port; nil means every port is free. start uses it to pick the port a
 	// Laravel for Rust app listens on.
 	PortFree func(port int) bool
+	// LanOpen reports whether something on this machine answers on a port at
+	// its local network address, as a Rust app started with --lan does; nil
+	// means nothing does.
+	LanOpen func(port int) bool
 	// RouteStatus asks the bothy proxy for https://host/ and returns the HTTP
 	// status; nil skips the check start makes for a Rust app's route.
 	RouteStatus func(host string) (int, error)
@@ -218,6 +222,7 @@ func Main(args []string, skills fs.FS) int {
 		Quiet:       runQuiet(dir),
 		XcodeDir:    findXcodeDir,
 		PortFree:    portFree,
+		LanOpen:     lanOpen,
 		RouteStatus: routeStatus,
 		Launch:      launch(dir),
 		Pgrep:       pgrep,
@@ -278,6 +283,10 @@ func (a *App) Main(args []string) int {
 		if c.needFile && !a.hasComposeFile() {
 			fmt.Fprintf(a.Stderr, "bothy: no %s in %s\n", ComposeFile, a.Dir)
 			return exitNotFound
+		}
+		if instead, ok := phpOnly[c.name]; ok && a.isRustApp() {
+			fmt.Fprintf(a.Stderr, "bothy: %s\n", instead)
+			return 1
 		}
 		return c.run(a, cmdArgs)
 	}

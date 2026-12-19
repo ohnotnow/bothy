@@ -28,6 +28,25 @@ const (
 	routeWait  = 500 * time.Millisecond
 )
 
+// phpOnly are the commands that run PHP in the app container, and what bothy
+// says in their place in a Laravel for Rust app, whose appserver container
+// is a signpost with nothing in it to run.
+var phpOnly = map[string]string{
+	"composer": "composer is for PHP apps. A Laravel for Rust app's packages are crates: bothy cargo add, bothy cargo remove and bothy cargo update.",
+	"tinker":   "tinker is not supported by Laravel for Rust (yet)",
+	"shell":    noShell,
+	"ssh":      noShell,
+	"pest":     "pest is for PHP apps. bothy test runs a Laravel for Rust app's tests.",
+	"lint":     noPint,
+	"pint":     noPint,
+	"ci":       "bothy ci doesn't cover Laravel for Rust apps yet. bothy test runs the tests, bothy cargo fmt --check checks the formatting, and bothy cargo clippy checks the code.",
+}
+
+const (
+	noShell = "there is no app container to open a shell in: a Laravel for Rust app runs on this Mac. bothy mysql opens its database."
+	noPint  = "pint is for PHP apps. bothy cargo fmt formats a Laravel for Rust app's code, and bothy cargo clippy checks it."
+)
+
 // isRustApp reports whether the app folder holds a Laravel for Rust app.
 func (a *App) isRustApp() bool {
 	return fileExists(filepath.Join(a.Dir, "Cargo.toml"))
@@ -61,11 +80,7 @@ func (a *App) appPort() int {
 // app will listen on and sets SERVER_PORT for compose. bothy always sets it,
 // as it does BOTHY_BIND, so a value in the shell or the app's .env can't
 // point the proxy somewhere else.
-func (a *App) prepareRust(cmd string) int {
-	if a.bind == anyAddr {
-		fmt.Fprintf(a.Stderr, "bothy: %s --lan doesn't work for a Laravel for Rust app yet: the app runs on this Mac and listens on 127.0.0.1 only\n", cmd)
-		return 1
-	}
+func (a *App) prepareRust() int {
 	port := firstAppPort
 	if a.dryRun {
 		fmt.Fprintf(a.Stdout, "# %s is %d, or the next free port if something is using it:\n", portEnv, port)

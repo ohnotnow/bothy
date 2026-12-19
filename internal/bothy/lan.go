@@ -2,7 +2,9 @@ package bothy
 
 import (
 	"net"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // nic is the part of a network interface lanAddress looks at.
@@ -52,6 +54,22 @@ func virtual(name string) bool {
 		}
 	}
 	return false
+}
+
+// lanOpen reports whether something on this machine answers on port at its
+// local network address. A Rust app started with --lan does; one listening
+// on 127.0.0.1 alone doesn't.
+func lanOpen(port int) bool {
+	addr := findLanAddress()
+	if addr == "" {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(addr, strconv.Itoa(port)), time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 // findLanAddress asks the operating system for its interfaces and picks the
