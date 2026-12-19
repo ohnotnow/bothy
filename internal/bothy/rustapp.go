@@ -173,7 +173,8 @@ func (a *App) buildApp() (binary string, code int) {
 // folder and services (from serviceEnv) telling it where its database and
 // the rest are. The caller adds the program's arguments. The environment is
 // the short list of variables cargo gets, so keys in the developer's shell
-// don't reach the app: its settings belong in .env.
+// don't reach the app: its settings belong in .env. An app whose signpost
+// carries internetLabel also gets sandbox/internet.sb, and bothy says so.
 func (a *App) sandboxedApp(rules, binary, tmp string, services []string) (env, argv []string, code int) {
 	params, _, err := a.sandboxParams(tmp)
 	if err != nil {
@@ -192,6 +193,10 @@ func (a *App) sandboxedApp(rules, binary, tmp string, services []string) (env, a
 		fmt.Fprintln(a.Stderr, "bothy: /usr/bin/sandbox-exec is missing, so bothy won't run the app without its sandbox")
 		return nil, nil, 1
 	default:
+		if a.internet() {
+			rules += sandboxInternet
+			fmt.Fprintf(a.Stderr, "bothy: the app can reach the internet, not this Mac only (%s, from %s at the last start)\n", internetLabel, ComposeFile)
+		}
 		argv = append(append([]string{a.SandboxExec, "-p", sandboxBase + rules}, params...), binary)
 	}
 	return env, argv, 0

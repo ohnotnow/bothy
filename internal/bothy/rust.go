@@ -76,6 +76,24 @@ func (a *App) appPort() int {
 	return signpostPort(out)
 }
 
+// internetLabel is the label a Rust app's compose.dev.yml gives its signpost
+// when the app has to reach the internet while it runs. Without it the app
+// can reach only this machine.
+const internetLabel = "bothy.internet=true"
+
+// internetAllowed matches internetLabel as one whole label in the output of
+// `docker compose ps --format json`, where a service's labels are a
+// comma-separated list inside a JSON string.
+var internetAllowed = regexp.MustCompile(`[",]` + regexp.QuoteMeta(internetLabel) + `[",]`)
+
+// internet reports whether the app may reach the internet. It asks Docker
+// for the running stack's labels, as it does for the app's port, so an edit
+// to compose.dev.yml changes nothing until the developer's next start.
+func (a *App) internet() bool {
+	out, err := a.Output(compose("ps", "--format", "json"))
+	return err == nil && internetAllowed.Match(out)
+}
+
 // prepareRust readies start or rebuild for a Rust app: it picks the port the
 // app will listen on and sets SERVER_PORT for compose. bothy always sets it,
 // as it does BOTHY_BIND, so a value in the shell or the app's .env can't

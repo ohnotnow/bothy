@@ -230,7 +230,7 @@ app       https://myapp.bothy.localhost  (the app runs on this Mac, on port 8000
 database  127.0.0.1:54187  (database laravel, user laravel, password laravel)
 ```
 
-The app runs in a sandbox of its own, narrower than a terminal's: it can read the app folder and its `.env`, write to `storage/`, and talk and listen on this Mac only, so it can reach its database but not the internet. It gets the same short list of environment variables as cargo, plus `SERVER_PORT`, `SERVER_HOST=127.0.0.1` and the addresses of the services around it: a `DATABASE_URL` built from the database container's own login and port, a `REDIS_URL` for redis, `MAIL_HOST` and `MAIL_PORT` for the mail catcher, and an `AWS_ENDPOINT` if the app has the S3 server. The app is outside Docker, so it can't use those services by name, and their ports change with every start; bothy sets these whatever `.env` says. Everything else the app needs belongs in `.env`.
+The app runs in a sandbox of its own, narrower than a terminal's: it can read the app folder and its `.env`, write to `storage/`, and talk and listen on this Mac only, so it can reach its database but not the internet (unless the app asks for it: see [Letting a Rust app reach the internet](#letting-a-rust-app-reach-the-internet)). It gets the same short list of environment variables as cargo, plus `SERVER_PORT`, `SERVER_HOST=127.0.0.1` and the addresses of the services around it: a `DATABASE_URL` built from the database container's own login and port, a `REDIS_URL` for redis, `MAIL_HOST` and `MAIL_PORT` for the mail catcher, and an `AWS_ENDPOINT` if the app has the S3 server. The app is outside Docker, so it can't use those services by name, and their ports change with every start; bothy sets these whatever `.env` says. Everything else the app needs belongs in `.env`.
 
 Mail needs one more thing. Laravel for Rust ships no SMTP mailer, so mail only reaches the mail catcher if the app has one added, with `MAIL_MAILER=smtp` in `.env`. The catcher's page is at `https://mail-<app>.bothy.localhost`. Closing the terminal doesn't stop it; `bothy stop` does, before it stops the database.
 
@@ -279,7 +279,20 @@ The test programs are built first, under the same rules as `bothy cargo build`. 
 
 The commands that run PHP in the app container have nothing to run in a Rust app, so each says what to use in its place: `composer` (`bothy cargo add` and friends), `pest` (`bothy test`), `lint` and `pint` (`bothy cargo fmt` and `bothy cargo clippy`), `ci`, `shell` and `tinker`.
 
-Not there yet for a Rust app: a way for the app to reach the internet, for single sign-on or an outside mail service. It can reach only your Mac.
+### Letting a Rust app reach the internet
+
+A Rust app can reach only your Mac while it runs. An app that has to call an outside service, such as an AI API or single sign-on, says so in its `compose.dev.yml`, with one more label on `appserver`:
+
+```yaml
+    labels:
+      - bothy.internet=true
+```
+
+From the next `bothy start`, the app can connect to any address, and so can the commands `bothy artisan` and `bothy horizon` run. bothy prints a line saying so every time. It is all or nothing: macOS's sandbox can't allow by site name. `bothy test` is unchanged, and its tests reach this Mac only.
+
+The label is in the compose file so that it is committed and reviewed with the app, and so that someone who clones the app has nothing to remember. bothy reads it from the running stack, not from the file, so an edit to the file changes nothing until the next `bothy start`.
+
+With the internet open, code inside the app, its dependencies included, can read `.env` and send it anywhere. Treat adding the label as you would adding a dependency, and look at the diff.
 
 ### If the sandbox gets in the way
 

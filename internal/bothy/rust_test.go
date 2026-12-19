@@ -990,3 +990,43 @@ func TestRustAppIsToldWhereItsServicesAre(t *testing.T) {
 		}
 	}
 }
+
+// An app that calls an outside service says so in compose.dev.yml, with a
+// label on its signpost. bothy reads it back from Docker, opens the app's
+// sandbox to the internet, and says so every time.
+func TestRustAppWithTheInternetLabelCanReachTheInternet(t *testing.T) {
+	labelled := strings.Replace(string(signpostPs("8000")), "traefik.enable=true,", "traefik.enable=true,bothy.internet=true,", 1)
+	for _, c := range []struct {
+		cmd      string
+		ps       string
+		internet bool
+	}{
+		{"start", labelled, true},
+		{"artisan migrate", labelled, true},
+		{"start", string(signpostPs("8000")), false},
+		{"artisan migrate", strings.Replace(labelled, "bothy.internet=true", "bothy.internet=truly", 1), false},
+	} {
+		a, _, f := rustApp(t)
+		withDatabase(a)
+		database := a.Output
+		a.Output = func(args []string) ([]byte, error) {
+			if slices.Contains(args, "ps") {
+				return []byte(c.ps), nil
+			}
+			return database(args)
+		}
+		if code := a.Main(words(c.cmd)); code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", c.cmd, code, errText(a))
+		}
+		rules := f.launchArgs
+		if len(f.ran) > 0 {
+			rules = append([]string{f.ran[0].name}, f.ran[0].args...)
+		}
+		if got := strings.Contains(rules[2], sandboxInternet); got != c.internet {
+			t.Errorf("%s: internet rules %v, want %v", c.cmd, got, c.internet)
+		}
+		if got := strings.Contains(errText(a), "the app can reach the internet"); got != c.internet {
+			t.Errorf("%s: said so %v, want %v (stderr %q)", c.cmd, got, c.internet, errText(a))
+		}
+	}
+}

@@ -199,6 +199,12 @@ of it: in a Rust app `appserver` means the app, not the signpost.
   `.env` says. The other
   settings are the developer's to put in `.env`, and the reference file
   lists the S3 ones. Tell them which lines; don't edit `.env` yourself.
+- The app can reach only the developer's Mac while it runs, unless its
+  `compose.dev.yml` has the label `bothy.internet=true` on `appserver`.
+  **Never add or remove that label yourself.** If the app needs an outside
+  service and can't reach it, tell the developer what failed: opening the
+  app to the internet is their decision, and it takes their `bothy start`
+  to come into effect.
 - Laravel for Rust ships no SMTP mailer. Mail reaches the mail catcher
   (`https://mail-<app>.bothy.localhost`) only if the app has an SMTP mailer
   added and `MAIL_MAILER=smtp` in `.env`. If it hasn't, say so; adding a

@@ -1,0 +1,10 @@
+; An app whose compose.dev.yml labels its signpost bothy.internet=true: on top
+; of run.sb it may connect to any address, not this Mac only, and use the
+; system's name lookup service.  For an app that calls an outside service
+; while it runs, such as an AI API or single sign-on.
+;
+; As in deps.sb, the allow names what it means.  With no address after it,
+; it would cover unix sockets too, and Docker's socket is one.
+(allow network-outbound
+  (remote ip "*:*")
+  (literal "/private/var/run/mDNSResponder"))

@@ -53,6 +53,7 @@ Makefile                 make install: build from a clone, stamped as a source b
 | Watched for a Rust app's code | `src/`, `database/`, `build.rs`, `Cargo.toml`, `Cargo.lock`, `.env` | `watch.go` |
 | Rust app | a `Cargo.toml` in the current folder | `rust.go` |
 | Rust app's port | `SERVER_PORT`, always set by `start` and `rebuild`: 8000 or the next free port | `rust.go` |
+| Rust app's internet | the label `bothy.internet=true` on a running service, by convention `appserver` | `rust.go` |
 | Rust app's services | a port published for container port 3306 on `database` becomes `DATABASE_URL`, 6379 on any service `REDIS_URL`, 9000 on any service `AWS_ENDPOINT`, 1025 on any service `MAIL_HOST` and `MAIL_PORT` | `rustapp.go` |
 
 ## No State
@@ -104,6 +105,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 ## Behaviour Worth Knowing Before Changing It
 
 - **`BOTHY_BIND` is set on every `start` and `rebuild`,** to `127.0.0.1` without `--lan`, so a value left in the shell or the app's `.env` can't open an app to the network.
+- **A Rust app reaches the internet only if its compose file says so.** `internet()` looks for the label `bothy.internet=true` in `compose ps`, so the answer comes from the running containers, as the app's port does: editing `compose.dev.yml` does nothing until a `start` re-creates the signpost. `sandboxedApp` then adds `sandbox/internet.sb` (any address plus the name lookup socket, never a bare allow) and prints a line on stderr, on `start`, `watch`'s restarts, `artisan` and `horizon`. `test` runs through `runCargo`, not `sandboxedApp`, and stays offline. This is the one place a file in the project widens the sandbox, which the foundation note warns about: an agent can edit it, but the effect waits for the developer's next `start`, where bothy announces it.
 - **`--lan` for a Rust app opens the app itself.** `runApp` gives it `SERVER_HOST=0.0.0.0` and adds `sandbox/lan.sb`, which allows listening on any address; connecting out stays localhost only. bothy keeps no note of it, so before `watch` restarts the app, `restartApp` asks `LanOpen` whether the running copy answers at the Mac's local network address and keeps it that way; with no such address (offline) the restart closes it. `info` uses the same question to show `http://<address>:<port>`. laravel-rust's `TrustHosts` middleware answers 400 to a host that isn't `APP_URL`'s unless `APP_ENV` is `local` or `testing` (`laravel-rust-http` `src/http/middleware/hosts.rs`), so `--lan` and `cshare` need a local environment.
 - **Commands that run PHP in the app container are stopped in a Rust app.** `Main` looks the command up in `phpOnly` (`rust.go`) before running it and prints what to use instead, exit 1: `composer`, `tinker`, `shell`, `ssh`, `pest`, `lint`, `pint`, `ci`.
 - **Every `up` and `down` of an app passes `--remove-orphans`** (`start`, `stop`, `rebuild`, `destroy`, `poweroff`). The compose file is the source of truth, so a container in the project that it no longer names, such as a renamed service's old one, is stale and goes. Without the flag compose leaves it running and only warns.

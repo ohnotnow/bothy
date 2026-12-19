@@ -39,6 +39,11 @@ services:
       - traefik.enable=true
       - traefik.http.routers.{{app}}.rule=Host(`{{app}}.bothy.localhost`)
       - traefik.http.services.{{app}}.loadbalancer.server.url=http://host.docker.internal:${SERVER_PORT:-8000}
+      # The app can reach only this Mac while it runs.  If it has to reach the
+      # internet (an AI service, single sign-on), take the # off the next
+      # line.  bothy then says so each time it runs the app, and the change
+      # takes effect at the next `bothy start`.
+      # - bothy.internet=true
     networks:
       - bothy
 

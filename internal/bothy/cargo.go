@@ -30,6 +30,8 @@ var (
 	sandboxTest string
 	//go:embed sandbox/lan.sb
 	sandboxLan string
+	//go:embed sandbox/internet.sb
+	sandboxInternet string
 )
 
 // cargoRules is one set of sandbox rules, and what it allows in a few words.
