@@ -2,6 +2,7 @@ package bothy
 
 import (
 	"bytes"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,5 +126,72 @@ func TestCshareDryRun(t *testing.T) {
 	want := "cloudflared tunnel --url http://127.0.0.1:PORT --allowed-mail jenny@example.com  # PORT is the one Docker gave appserver\n"
 	if stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+}
+
+// rustCshareApp is rustApp with the stack up, its signpost pointing at port
+// 8000, the app listening there, and a Cloudflared that records its calls.
+func rustCshareApp(t *testing.T) (*App, *[][]string) {
+	t.Helper()
+	a, _, _ := rustApp(t)
+	withDatabase(a)
+	a.PortFree = func(int) bool { return false }
+	var calls [][]string
+	a.Cloudflared = func(args ...string) int {
+		calls = append(calls, args)
+		return 0
+	}
+	return a, &calls
+}
+
+// A Rust app runs on the Mac, so the tunnel goes to the port it listens on,
+// which is the one its signpost points at.
+func TestCshareTunnelsToARustAppsOwnPort(t *testing.T) {
+	a, calls := rustCshareApp(t)
+	if code := a.Main(words("cshare jenny@example.com")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	if want := [][]string{words("tunnel --url http://127.0.0.1:8000 --allowed-mail jenny@example.com")}; !reflect.DeepEqual(*calls, want) {
+		t.Errorf("cloudflared calls = %v, want %v", *calls, want)
+	}
+}
+
+func TestCshareRefusesARustAppThatIsntThere(t *testing.T) {
+	t.Run("the stack isn't running", func(t *testing.T) {
+		a, calls := rustCshareApp(t)
+		a.Output = fakeOutput(nil)
+		if code := a.Main(words("cshare")); code != 1 || len(*calls) != 0 || !strings.Contains(errText(a), "bothy start starts it") {
+			t.Errorf("exit %d, calls %v, stderr %q", code, *calls, errText(a))
+		}
+	})
+	t.Run("the app isn't listening", func(t *testing.T) {
+		a, calls := rustCshareApp(t)
+		a.PortFree = func(int) bool { return true }
+		if code := a.Main(words("cshare")); code != 1 || len(*calls) != 0 || !strings.Contains(errText(a), "nothing is listening on port 8000") {
+			t.Errorf("exit %d, calls %v, stderr %q", code, *calls, errText(a))
+		}
+	})
+}
+
+// While public/hot exists Laravel sends pages to Vite's dev server for
+// their scripts, which only works on the developer's own Mac.
+func TestCshareWarnsAboutViteDevServerFile(t *testing.T) {
+	a, calls, _, stderr := cshareApp(t, 0)
+	writeFile(t, filepath.Join(a.Dir, "public", "hot"), "http://localhost:5173")
+	if code := a.Main(words("cshare")); code != 0 || len(*calls) != 1 {
+		t.Errorf("exit %d, calls %v", code, *calls)
+	}
+	if !strings.Contains(stderr.String(), "public/hot exists") {
+		t.Errorf("stderr = %q", stderr.String())
+	}
+}
+
+func TestCshareDryRunForARustApp(t *testing.T) {
+	a, _ := rustCshareApp(t)
+	if code := a.Main(words("--dry-run cshare")); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if want := "cloudflared tunnel --url http://127.0.0.1:PORT  # PORT is the one the app listens on\n"; outText(a) != want {
+		t.Errorf("stdout = %q, want %q", outText(a), want)
 	}
 }

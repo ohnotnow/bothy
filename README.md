@@ -275,7 +275,7 @@ The tests never see your development database. bothy points them at a database o
 
 The test programs are built first, under the same rules as `bothy cargo build`. Running them then gets what the running app gets: `.env` (or `.env.testing` when the app has one), `storage/` and this Mac's network.
 
-Not there yet for a Rust app: `shell`, `cshare`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
+Not there yet for a Rust app: `shell`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
 
 ### If the sandbox gets in the way
 
@@ -348,7 +348,7 @@ bothy cshare                      # anyone who has the address can open it
 bothy cshare jenny@example.com    # only Jenny, with a code Cloudflare emails her
 ```
 
-It runs [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) on your Mac (`brew install cloudflared`), which opens a Cloudflare quick tunnel to the app server's port. That needs no Cloudflare account and no login. cloudflared prints a random address such as `https://four-random-words.trycloudflare.com`, which works a few seconds later and stops working when you press ctrl-c. The next run gets a new address. Nothing on your Mac is opened to the network and nothing is left running, so `--lan` isn't needed.
+It runs [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) on your Mac (`brew install cloudflared`), which opens a Cloudflare quick tunnel to the app server's port (for a Rust app, the port the app listens on on your Mac). That needs no Cloudflare account and no login. cloudflared prints a random address such as `https://four-random-words.trycloudflare.com`, which works a few seconds later and stops working when you press ctrl-c. The next run gets a new address. Nothing on your Mac is opened to the network and nothing is left running, so `--lan` isn't needed.
 
 With email addresses, a visitor has to type in their own address and then a code Cloudflare emails them. They don't need a Cloudflare account. Give several addresses, or everyone at a domain with `'*@example.com'` (in quotes, so the shell leaves the `*` alone).
 
@@ -359,6 +359,8 @@ What goes out is your development app as it stands: debug pages, the seeded logi
 - **Only the app server is shared.** The mail catcher, the database and the app's other services stay on your Mac.
 
 The app needs to trust proxies, as it already does for bothy's own proxy; its links then use the shared address. Links built from `APP_URL` outside a request, such as those in queued mail, still point at `<app>.bothy.localhost`.
+
+If the app has a `public/hot` file, left by Vite's dev server, bothy warns you: while it exists Laravel points every page at the dev server on your Mac for its scripts, so a visitor gets a page that doesn't work. Stop the dev server, or delete the file, and run `bothy assets`.
 
 Quick tunnels are meant for this kind of short look: Cloudflare gives no uptime guarantee, allows 200 requests at a time, and doesn't pass Server-Sent Events. cloudflared needs to reach Cloudflare on port 7844, and a VPN can block that; if its connectivity checks say so, try with the VPN off.
 
