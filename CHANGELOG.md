@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.14.0] - 2026-12-19
 ### Added
 - `bothy cargo <args>` for Laravel for Rust apps: runs cargo on the Mac inside macOS's sandbox, with rules built into bothy. Dependency commands (`add`, `remove`, `update`, `fetch`) get the network and may write `Cargo.toml`, `Cargo.lock` and cargo's downloads; `fmt` may write the app's files; everything else (`build`, `check`, `clippy` ...) runs after a `cargo fetch`, with no network, writing only `target/`. None of them can read `.env` (or its relatives, such as `.env.testing`) or the rest of your home folder, or reach Docker's socket, and each run gets a temp folder of its own. Cargo gets only the environment variables it needs. `run`, `test`, `fix` and commands that reach outside the app are refused for now. On Linux cargo runs unsandboxed, with a warning.
 - `bothy start`, `rebuild` and `info` understand a Laravel for Rust app (a `Cargo.toml` in the folder). The app runs on the Mac, so `start` picks the port it will listen on (8000, or the next free one), starts the database and a "signpost" container whose labels point the proxy at that port, builds the app with cargo in bothy's sandbox, and starts it in the background in a sandbox of its own (the app folder and `.env` readable, `storage/` writable, this Mac's network only), so `start` ends with a working app as it does for PHP. If the app's home page answers 500 when `start` checks the proxy's route (on a fresh database, usually migrations that haven't run), `start` warns and shows the end of the app's output. A second `start` rebuilds and swaps the running app. `stop`, `rebuild`, `destroy` and `poweroff` stop the app first. `info` shows the port and whether anything is listening on it. The `bothy` skill carries a reference `compose.dev.yml` for a Rust app.
@@ -27,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `bothy <command> --help` (or `-h`) prints that command's line from the help and runs nothing, in or out of an app folder. Before, most commands refused it as an argument they don't take, `version` ignored it, and `info` complained about a missing `compose.dev.yml`. Commands that pass their arguments on (`artisan`, `composer`, `cargo`, `pest` ...) still hand `--help` to that program.
 - The files a PHP app needs to run under bothy (`compose.dev.yml` and the `docker/` folder) moved from the `bothy-lando-migrate` skill into the `bothy` skill, as `reference/php/`, beside the Rust app's `reference/rust/`. The migration skill works from them there. `install-skills` never deletes anything, so a machine with the migration skill installed keeps its old copies: delete `~/.claude/skills/bothy-lando-migrate/reference/`.
+
+## [0.13.1] - 2026-12-15
+### Changed
+- The `bothy-lando-migrate` skill handles PHP 8.6, whose base image has no pcov yet: it checks the image, leaves the pcov lines out of the development Dockerfile when pcov is missing, and tells the developer the app has no code coverage until it returns.
 
 ## [0.13.0] - 2026-12-11
 ### Changed
@@ -134,7 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A shared Traefik proxy serving each app at `https://<app>.bothy.localhost`, with a mkcert certificate that renews itself.
 - An agent skill for working in an app run by bothy.
 
-[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/ohnotnow/bothy/compare/v0.13.1...v0.14.0
+[0.13.1]: https://github.com/ohnotnow/bothy/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/ohnotnow/bothy/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ohnotnow/bothy/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ohnotnow/bothy/compare/v0.10.1...v0.11.0
