@@ -284,7 +284,7 @@ The tests never see your development database. bothy points them at a database o
 
 The test programs are built first, under the same rules as `bothy cargo build`. Running them then gets what the running app gets: `.env` (or `.env.testing` when the app has one), `storage/` and this Mac's network.
 
-The commands that run PHP in the app container have nothing to run in a Rust app, so each says what to use in its place: `composer` (`bothy cargo add` and friends), `pest` (`bothy test`), `ci` (`bothy test`, `bothy cargo fmt --check` and `bothy cargo clippy`), `shell` and `tinker`. `lint` and `pint` run `bothy cargo fmt` instead, and `audit` runs `cargo audit`.
+The commands that run PHP in the app container have nothing to run in a Rust app, so each says what to use in its place: `composer` (`bothy cargo add` and friends), `pest` (`bothy test`), `shell` and `tinker`. `lint` and `pint` run `bothy cargo fmt` instead, `audit` runs `cargo audit`, and `ci` runs Rust's counterparts of its checks (see [Checking before you push](#checking-before-you-push)).
 
 ### Letting a Rust app reach the internet
 
@@ -334,6 +334,15 @@ A new release may carry changed skills too. After updating, `bothy install-skill
 5. **tests:** `php artisan test` against MariaDB, in parallel when paratest is installed.
 
 Every check runs, then a summary lists each one; it exits 1 if any failed.
+
+In a Laravel for Rust app the same idea runs with Rust's tools, each through `bothy cargo` and so in its sandbox:
+
+1. **env keys:** as above.
+2. **stray dbg!:** no `dbg!(` under `src/`, Rust's answer to `dd(`.
+3. **cargo audit:** needs cargo-audit installed (see [Rust apps and bothy cargo](#rust-apps-and-bothy-cargo)); without it this check fails with the command to install it.
+4. **cargo fmt:** `cargo fmt --check`, Pint's `--test`.
+5. **clippy:** `cargo clippy -- -D warnings`, so a warning fails the check. PHP apps have no counterpart here.
+6. **tests:** `bothy test`, on the same `bothy_ci` database.
 
 The tests run in a database of bothy's own, `bothy_ci`, which `bothy ci` creates in the app's MariaDB along with a `bothy_ci` user that can only reach that database and the copies parallel testing makes. It says so on the run that creates them, and `bothy destroy` removes them. Your own database and its data aren't touched: a test pointed at it by mistake gets "access denied". Tests that pass under `bothy test` (in-memory SQLite) can fail here; that is usually a real difference between the two databases, such as a query on a column that doesn't exist, which SQLite lets through.
 

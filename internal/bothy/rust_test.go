@@ -212,7 +212,6 @@ func TestPhpOnlyCommandsSayWhatToUseInARustApp(t *testing.T) {
 		"shell":                "no app container",
 		"ssh":                  "no app container",
 		"pest --filter x":      "bothy test",
-		"ci":                   "bothy cargo clippy",
 	}
 	for args, want := range cases {
 		t.Run(args, func(t *testing.T) {

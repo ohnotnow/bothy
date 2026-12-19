@@ -91,7 +91,7 @@ Apps join the proxy through Traefik labels and the external `bothy` network in t
 | `info.go`, `lan.go` | `info`: published ports, routed hostnames, the database and S3 logins, the LAN address picker, and whether a Rust app answers there |
 | `database.go` | `mysql`, `db-import` (validate, back up, wipe, load), `db-export` |
 | `ignore.go` | The check that a dump in the app folder is ignored by git and `.dockerignore` |
-| `ci.go` | `ci`: the five checks, the `bothy_ci` database and user, the summary |
+| `ci.go` | `ci`: the five checks (six in a Rust app, `rustCiChecks`, each a `bothy cargo` or `bothy test` call), the `bothy_ci` database and user, the summary |
 | `audit.go` | `audit`: `composer audit` in a PHP app, `bothy cargo audit` in a Rust app |
 | `watch.go` | `assets` and `watch`: npm on the host, polling `resources/`; in a Rust app, the rebuild and restart when its code changes |
 | `cshare.go` | `cshare`: a Cloudflare quick tunnel to the app server's loopback port |

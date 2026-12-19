@@ -51,8 +51,12 @@ var ciTestEnv = []string{
 	"DATABASE_URL=",
 }
 
-// strayDebug is the team's CI check for a forgotten dd() or dump().
-var strayDebug = regexp.MustCompile(`[^a-zA-Z](dd|dump)\(`)
+// strayDebug is the team's CI check for a forgotten dd() or dump();
+// strayDbg is the Rust form, a forgotten dbg!().
+var (
+	strayDebug = regexp.MustCompile(`[^a-zA-Z](dd|dump)\(`)
+	strayDbg   = regexp.MustCompile(`\bdbg!\(`)
+)
 
 type ciStatus int
 
@@ -88,16 +92,20 @@ func cmdCi(a *App, args []string) int {
 	}
 	checks := []ciCheck{
 		{"env keys", (*App).ciEnvKeys},
-		{"stray dd/dump", (*App).ciStrayDebug},
+		{"stray dd/dump", ciStray("app", strayDebug, "dd() or dump()")},
 		{"composer audit", (*App).ciAudit},
 		{"pint", (*App).ciPint},
 		{"tests", (*App).ciTests},
+	}
+	if a.isRustApp() {
+		checks = rustCiChecks
 	}
 	results := make([]ciStatus, len(checks))
 	for i, c := range checks {
 		fmt.Fprintf(a.Stdout, "==> %s\n", c.name)
 		status, code := c.run(a)
-		if code == exitInterrupted {
+		// cargo, killed by ctrl-c, has no exit code of its own (-1)
+		if code == exitInterrupted || code < 0 {
 			fmt.Fprintln(a.Stderr, "bothy: ci stopped")
 			return exitInterrupted
 		}
@@ -221,33 +229,35 @@ func keyDiff(want, have map[string]bool) (missing, extra []string) {
 	return missing, extra
 }
 
-// ciStrayDebug looks for dd( and dump( under app/, as the team's CI does
-// with grep, but fails when it finds one.
-func (a *App) ciStrayDebug() (ciStatus, int) {
-	root := filepath.Join(a.Dir, "app")
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
-		fmt.Fprintln(a.Stdout, "No app/ folder.")
-		return ciSkipped, 0
-	}
-	found, err := strayDebugCalls(a.Dir, "app")
-	if err != nil {
-		fmt.Fprintf(a.Stdout, "Couldn't read app/: %v\n", err)
+// ciStray is a check for forgotten debugging calls: each line in the folder
+// sub that matches re, as the team's CI does with grep, but it fails when it
+// finds one. what names the calls for a person: "dd() or dump()".
+func ciStray(sub string, re *regexp.Regexp, what string) func(*App) (ciStatus, int) {
+	return func(a *App) (ciStatus, int) {
+		if !dirExists(filepath.Join(a.Dir, sub)) {
+			fmt.Fprintf(a.Stdout, "No %s/ folder.\n", sub)
+			return ciSkipped, 0
+		}
+		found, err := strayDebugCalls(a.Dir, sub, re)
+		if err != nil {
+			fmt.Fprintf(a.Stdout, "Couldn't read %s/: %v\n", sub, err)
+			return ciFailed, 0
+		}
+		if len(found) == 0 {
+			fmt.Fprintf(a.Stdout, "No stray %s in %s/.\n", what, sub)
+			return ciPassed, 0
+		}
+		for _, f := range found {
+			fmt.Fprintln(a.Stdout, f)
+		}
+		fmt.Fprintf(a.Stdout, "Stray %s found.\n", what)
 		return ciFailed, 0
 	}
-	if len(found) == 0 {
-		fmt.Fprintln(a.Stdout, "No stray dd() or dump() in app/.")
-		return ciPassed, 0
-	}
-	for _, f := range found {
-		fmt.Fprintln(a.Stdout, f)
-	}
-	fmt.Fprintln(a.Stdout, "Stray dd() or dump() found.")
-	return ciFailed, 0
 }
 
-// strayDebugCalls returns each line under dir/sub matching strayDebug, as
+// strayDebugCalls returns each line under dir/sub matching re, as
 // path:line: text, with the path relative to dir.
-func strayDebugCalls(dir, sub string) ([]string, error) {
+func strayDebugCalls(dir, sub string, re *regexp.Regexp) ([]string, error) {
 	var found []string
 	err := filepath.WalkDir(filepath.Join(dir, sub), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
@@ -262,7 +272,7 @@ func strayDebugCalls(dir, sub string) ([]string, error) {
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 		for n := 1; sc.Scan(); n++ {
-			if strayDebug.MatchString(sc.Text()) {
+			if re.MatchString(sc.Text()) {
 				found = append(found, fmt.Sprintf("%s:%d: %s", filepath.ToSlash(rel), n, strings.TrimSpace(sc.Text())))
 			}
 		}
@@ -311,11 +321,34 @@ func (a *App) ciTests() (ciStatus, int) {
 
 // ciRun runs one docker command as a check.
 func (a *App) ciRun(args []string) (ciStatus, int) {
-	code := a.Run(args)
+	return ciResult(a.Run(args))
+}
+
+// ciResult turns an exit code into a check's status.
+func ciResult(code int) (ciStatus, int) {
 	if code != 0 {
 		return ciFailed, code
 	}
 	return ciPassed, 0
+}
+
+// rustCiChecks are bothy ci's checks for a Laravel for Rust app, each the
+// counterpart of a PHP one and built from commands bothy already has: dbg!()
+// for dd(), cargo audit for composer audit, cargo fmt --check for pint
+// --test, and bothy test on the bothy_ci database. Clippy is extra, as Rust
+// has it built in; its warnings fail the check, as pint's do.
+var rustCiChecks = []ciCheck{
+	{"env keys", (*App).ciEnvKeys},
+	{"stray dbg!", ciStray("src", strayDbg, "dbg!()")},
+	{"cargo audit", ciCargo("audit")},
+	{"cargo fmt", ciCargo("fmt", "--check")},
+	{"clippy", ciCargo("clippy", "--", "-D", "warnings")},
+	{"tests", func(a *App) (ciStatus, int) { return ciResult(a.rustTest(nil)) }},
+}
+
+// ciCargo is a check that runs bothy cargo with args.
+func ciCargo(args ...string) func(*App) (ciStatus, int) {
+	return func(a *App) (ciStatus, int) { return ciResult(cmdCargo(a, args)) }
 }
 
 func dirExists(path string) bool {

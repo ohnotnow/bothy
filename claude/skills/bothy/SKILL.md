@@ -130,7 +130,9 @@ comes last; it exits 1 if any failed. A test that fails here but passes under
 `bothy test` (in-memory SQLite) is usually a real difference between the
 two databases, and worth telling the developer about, not working round.
 The env check prints key names only; never go and read `.env` to look at
-the values.
+the values. In a Rust app `bothy ci` runs Rust's counterparts: no stray
+`dbg!(` in `src/`, `cargo audit`, `cargo fmt --check`, `cargo clippy`
+with warnings failing, and `bothy test`. The same rules apply.
 
 The database commands take the credentials from the database container's own
 environment (`MARIADB_ROOT_PASSWORD`, `MARIADB_DATABASE`), so there is no
@@ -193,10 +195,9 @@ them, and running them follows the rule above about migrations.
   in the sandbox against a database of bothy's own (`bothy_ci`), so the
   developer's data is never touched, and they need the stack up. Don't run
   `cargo test` or `cargo run` yourself.
-- `bothy composer`, `shell`, `tinker`, `pest` and `ci` are for PHP apps.
-  In a Rust app each stops and says what to use in its place: `bothy cargo
-  add` for packages, `bothy test` for tests, `bothy cargo clippy` for
-  checks. `bothy lint` works in a Rust app: it runs `bothy cargo fmt`, and
+- `bothy composer`, `shell`, `tinker` and `pest` are for PHP apps. In a
+  Rust app each stops and says what to use in its place: `bothy cargo add`
+  for packages, `bothy test` for tests. `bothy lint` works in a Rust app: it runs `bothy cargo fmt`, and
   `bothy lint --test` only checks.
 - `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
 - `bothy audit` (or `bothy cargo audit`) runs `cargo audit`, which checks

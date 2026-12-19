@@ -164,7 +164,7 @@ func init() {
 		{"lint", "[args]", "run pint in the app container (fixes files; --test only checks); a Rust app: cargo fmt", true, cmdLint},
 		{"pint", "[args]", "same as lint", true, cmdLint},
 		{"audit", "[args]", "check the app's dependencies for known security problems (composer audit; a Rust app: cargo audit)", true, cmdAudit},
-		{"ci", "", "run the team's usual CI checks: env keys, stray dd/dump, composer audit, pint, tests on MariaDB", true, cmdCi},
+		{"ci", "", "run the team's usual CI checks: env keys, stray dd/dump, composer audit, pint, tests on MariaDB (a Rust app: dbg!, cargo audit, fmt, clippy)", true, cmdCi},
 		{"mfs", "[args]", "wipe the database: migrate:fresh, seeding with TestDataSeeder (or --seeder=X; a Rust app: test_data)", true, cmdMfs},
 		{"horizon", "", "run horizon in the foreground (ctrl-c to stop); in a Rust app, its queue worker", true, cmdHorizon},
 		{"assets", "", "npm run build on this machine, once", true, cmdAssets},

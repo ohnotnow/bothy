@@ -37,7 +37,6 @@ var phpOnly = map[string]string{
 	"shell":    noShell,
 	"ssh":      noShell,
 	"pest":     "pest is for PHP apps. bothy test runs a Laravel for Rust app's tests.",
-	"ci":       "bothy ci doesn't cover Laravel for Rust apps yet. bothy test runs the tests, bothy cargo fmt --check checks the formatting, and bothy cargo clippy checks the code.",
 }
 
 const (
