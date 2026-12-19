@@ -104,19 +104,22 @@ func (a *App) runApp() int {
 		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
 		return 1
 	}
-	dbURL, where := a.databaseURL()
+	services, where := a.serviceEnv()
 	// with --lan the app listens on every address of this Mac, not 127.0.0.1
 	rules, host := sandboxRun, loopback
 	if a.bind == anyAddr {
 		rules, host = sandboxRun+sandboxLan, anyAddr
 	}
-	env, argv, code := a.sandboxedApp(rules, binary, tmp, dbURL)
+	env, argv, code := a.sandboxedApp(rules, binary, tmp, services)
 	if code != 0 {
 		return code
 	}
 	env = append(env, fmt.Sprintf("%s=%d", portEnv, a.port), "SERVER_HOST="+host)
-	if dbURL != "" {
+	if where != "" {
 		fmt.Fprintf(a.Stdout, "The app's database is %s (bothy sets DATABASE_URL, whatever .env says)\n", where)
+	}
+	if others := envNames(services, "DATABASE_URL"); len(others) > 0 {
+		fmt.Fprintf(a.Stdout, "bothy also sets %s, from the ports Docker published\n", strings.Join(others, ", "))
 	}
 	logPath := filepath.Join(dir, "app.log")
 	running, err := a.Launch(env, logPath, argv[0], argv[1:]...)
@@ -167,20 +170,18 @@ func (a *App) buildApp() (binary string, code int) {
 
 // sandboxedApp returns the environment and the command line that run the
 // app's program: on a Mac under base.sb and rules, with tmp as its temp
-// folder and dbURL, unless it is "", as its DATABASE_URL. The caller adds
-// the program's arguments. The environment is the short list of variables
-// cargo gets, so keys in the developer's shell don't reach the app: its
-// settings belong in .env.
-func (a *App) sandboxedApp(rules, binary, tmp, dbURL string) (env, argv []string, code int) {
+// folder and services (from serviceEnv) telling it where its database and
+// the rest are. The caller adds the program's arguments. The environment is
+// the short list of variables cargo gets, so keys in the developer's shell
+// don't reach the app: its settings belong in .env.
+func (a *App) sandboxedApp(rules, binary, tmp string, services []string) (env, argv []string, code int) {
 	params, _, err := a.sandboxParams(tmp)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "bothy: setting up the sandbox: %v\n", err)
 		return nil, nil, 1
 	}
 	env = append(cargoEnv(os.Environ()), "TMPDIR="+tmp+"/")
-	if dbURL != "" {
-		env = append(env, "DATABASE_URL="+dbURL)
-	}
+	env = append(env, services...)
 	argv = []string{binary}
 	switch {
 	case a.GOOS != "darwin":
@@ -212,8 +213,8 @@ func (a *App) rustArtisan(args []string) int {
 		fmt.Fprintf(a.Stdout, "# on this machine, in bothy's sandbox: cargo fetch, cargo build, then the app's own program\n%s\n", shellJoin(append([]string{binary}, args...)))
 		return 0
 	}
-	dbURL, _ := a.databaseURL()
-	if dbURL == "" {
+	services, where := a.serviceEnv()
+	if where == "" {
 		fmt.Fprintln(a.Stderr, "bothy: the app's database isn't running. Run bothy start first.")
 		return 1
 	}
@@ -230,7 +231,7 @@ func (a *App) rustArtisan(args []string) int {
 		return 1
 	}
 	defer os.RemoveAll(tmp)
-	env, argv, code := a.sandboxedApp(sandboxRun+sandboxArtisan, binary, realPath(tmp), dbURL)
+	env, argv, code := a.sandboxedApp(sandboxRun+sandboxArtisan, binary, realPath(tmp), services)
 	if code != 0 {
 		return code
 	}
@@ -261,20 +262,49 @@ func modTime(path string) time.Time {
 	return info.ModTime()
 }
 
-// databaseURL is the address of the app's database as the app, out on the
-// Mac, reaches it: the database container's own login and the port Docker
-// published for it. where is the same for a person to read. Both are ""
-// when the stack has no database with a published port.
-func (a *App) databaseURL() (dbURL, where string) {
-	host := a.databaseHost()
-	if host == "" {
-		return "", ""
-	}
-	db, user, password, ok := a.dbLogin()
+// serviceEnv is what bothy tells a Rust app about the services around it.
+// The app is out on the Mac, where the service names in compose.dev.yml
+// mean nothing and the ports Docker publishes change with every start, so
+// bothy passes the addresses itself, as the variables laravel-rust reads:
+// DATABASE_URL, from the database container's own login; REDIS_URL, for a
+// service publishing redis's port; AWS_ENDPOINT, for one publishing an S3
+// server's; MAIL_HOST and MAIL_PORT, for one publishing a mail catcher's
+// SMTP port (PHP Laravel's names, which the SMTP mailers for laravel-rust
+// read). where describes the database for a person, and is "" when the
+// stack has none with a published port.
+func (a *App) serviceEnv() (env []string, where string) {
+	ps, _, ok := a.composePs()
 	if !ok {
-		return "", ""
+		return nil, ""
 	}
-	return mariadbURL(user, password, host, db), fmt.Sprintf("%s on %s", db, host)
+	for _, p := range ps {
+		host := net.JoinHostPort(loopback, strconv.Itoa(p.Port))
+		switch {
+		case p.Service == dbService && p.Target == 3306:
+			if db, user, password, ok := a.dbLogin(); ok {
+				env = setEnv(env, "DATABASE_URL="+mariadbURL(user, password, host, db))
+				where = fmt.Sprintf("%s on %s", db, host)
+			}
+		case p.Target == 6379:
+			env = setEnv(env, "REDIS_URL=redis://"+host)
+		case p.Target == 9000:
+			env = setEnv(env, "AWS_ENDPOINT=http://"+host)
+		case p.Target == 1025:
+			env = setEnv(env, "MAIL_HOST="+loopback, "MAIL_PORT="+strconv.Itoa(p.Port))
+		}
+	}
+	return env, where
+}
+
+// envNames lists the names of the variables in env, leaving out skip.
+func envNames(env []string, skip string) []string {
+	var names []string
+	for _, kv := range env {
+		if name, _, _ := strings.Cut(kv, "="); name != skip {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // databaseHost is where the app's database listens, seen from the Mac:

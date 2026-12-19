@@ -1,4 +1,4 @@
-# From the bothy-lando-migrate skill, reference set 1.
+# From the bothy skill, reference set 1.
 #
 # Local development only: compose.dev.yml builds this.  QA, CI and production
 # don't use it; they build the app's own Dockerfile, which this file leaves

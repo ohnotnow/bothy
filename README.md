@@ -230,7 +230,9 @@ app       https://myapp.bothy.localhost  (the app runs on this Mac, on port 8000
 database  127.0.0.1:54187  (database laravel, user laravel, password laravel)
 ```
 
-The app runs in a sandbox of its own, narrower than a terminal's: it can read the app folder and its `.env`, write to `storage/`, and talk and listen on this Mac only, so it can reach its database but not the internet. It gets the same short list of environment variables as cargo, plus `SERVER_PORT`, `SERVER_HOST=127.0.0.1` and a `DATABASE_URL` built from the database container's own login and port. Everything else it needs belongs in `.env`. Closing the terminal doesn't stop it; `bothy stop` does, before it stops the database.
+The app runs in a sandbox of its own, narrower than a terminal's: it can read the app folder and its `.env`, write to `storage/`, and talk and listen on this Mac only, so it can reach its database but not the internet. It gets the same short list of environment variables as cargo, plus `SERVER_PORT`, `SERVER_HOST=127.0.0.1` and the addresses of the services around it: a `DATABASE_URL` built from the database container's own login and port, a `REDIS_URL` for redis, `MAIL_HOST` and `MAIL_PORT` for the mail catcher, and an `AWS_ENDPOINT` if the app has the S3 server. The app is outside Docker, so it can't use those services by name, and their ports change with every start; bothy sets these whatever `.env` says. Everything else the app needs belongs in `.env`.
+
+Mail needs one more thing. Laravel for Rust ships no SMTP mailer, so mail only reaches the mail catcher if the app has one added, with `MAIL_MAILER=smtp` in `.env`. The catcher's page is at `https://mail-<app>.bothy.localhost`. Closing the terminal doesn't stop it; `bothy stop` does, before it stops the database.
 
 Rust is compiled, so an edit to the app's code does nothing until the app is rebuilt and restarted. (A PHP edit takes effect on the next request.) `bothy watch` does that for you. As well as rebuilding the assets when `resources/` changes, in a Rust app it runs `cargo build` and swaps the running app whenever something changes in `src/`, `database/`, `build.rs`, `Cargo.toml`, `Cargo.lock` or `.env`. It needs the stack up, so run `bothy start` first. The old copy serves until the new one has built, and carries on serving if the build fails: fix the error and save again. Without a watch running, a second `bothy start` does the same swap once.
 
@@ -418,7 +420,7 @@ networks:
     external: true                    # created by the bothy proxy
 ```
 
-A Laravel for Rust app differs in one service. `appserver` is not the app but a signpost: a container that does nothing, whose labels give the proxy the app's address on your Mac in place of a container port. `bothy start` sets `SERVER_PORT`. It publishes no port of its own, and the database is as above:
+A Laravel for Rust app differs in one service. `appserver` is not the app but a signpost: a container that does nothing, whose labels give the proxy the app's address on your Mac in place of a container port. `bothy start` sets `SERVER_PORT`. It publishes no port of its own. The app reaches the other services from outside Docker, so each needs a port published on `127.0.0.1`: the database as above, redis on `"127.0.0.1::6379"`, the mail catcher's SMTP port on `"127.0.0.1::1025"`, and the optional S3 server on `"127.0.0.1::9000"`. bothy finds them by those container ports.
 
 ```yaml
   appserver:
@@ -431,7 +433,7 @@ A Laravel for Rust app differs in one service. `appserver` is not the app but a 
       - bothy
 ```
 
-The whole file is in the `bothy` skill, as `reference/rust/compose.dev.yml`.
+Both whole files are in the `bothy` skill: `reference/php/`, which also holds the `docker/` files a PHP app's development image is built from, and `reference/rust/compose.dev.yml`.
 
 If your app's image inherits a healthcheck that only runs every 30 seconds, Traefik won't route to the app until it first reports healthy. Adding `healthcheck: {start_period: 30s, start_interval: 1s, interval: 30s}` to `appserver` fixes that.
 

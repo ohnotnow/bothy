@@ -947,3 +947,46 @@ func TestRustWatchKeepsAnOpenAppOpen(t *testing.T) {
 		}
 	}
 }
+
+// The app is outside Docker, so it can't use redis, the S3 server or the
+// mail catcher by their service names, and their ports change with every
+// start. bothy tells it.
+func TestRustAppIsToldWhereItsServicesAre(t *testing.T) {
+	ps := string(signpostPs("8000")) +
+		`{"Service":"redis","Labels":"","Publishers":[{"URL":"127.0.0.1","TargetPort":6379,"PublishedPort":52012}]}` + "\n" +
+		`{"Service":"minio","Labels":"","Publishers":[{"URL":"127.0.0.1","TargetPort":9000,"PublishedPort":52013},{"URL":"127.0.0.1","TargetPort":9001,"PublishedPort":52014}]}` + "\n" +
+		`{"Service":"mail","Labels":"","Publishers":[{"URL":"127.0.0.1","TargetPort":1025,"PublishedPort":52015},{"URL":"127.0.0.1","TargetPort":8025,"PublishedPort":52016}]}` + "\n"
+	want := map[string]string{
+		"DATABASE_URL": "mariadb://app:p%40ss%20word@127.0.0.1:52011/laravel",
+		"REDIS_URL":    "redis://127.0.0.1:52012",
+		"AWS_ENDPOINT": "http://127.0.0.1:52013",
+		"MAIL_HOST":    "127.0.0.1",
+		"MAIL_PORT":    "52015",
+	}
+	for _, cmd := range []string{"start", "artisan migrate"} {
+		a, _, f := rustApp(t)
+		withDatabase(a)
+		database := a.Output
+		a.Output = func(args []string) ([]byte, error) {
+			if slices.Contains(args, "ps") {
+				return []byte(ps), nil
+			}
+			return database(args)
+		}
+		if code := a.Main(words(cmd)); code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", cmd, code, errText(a))
+		}
+		env := f.launchEnv
+		if len(f.ran) > 0 {
+			env = f.ran[0].env
+		}
+		for name, value := range want {
+			if got, _ := envValue(env, name); got != value {
+				t.Errorf("%s: %s=%q, want %q", cmd, name, got, value)
+			}
+		}
+		if cmd == "start" && !strings.Contains(outText(a), "bothy also sets REDIS_URL, AWS_ENDPOINT, MAIL_HOST, MAIL_PORT") {
+			t.Errorf("stdout %q", outText(a))
+		}
+	}
+}

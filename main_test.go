@@ -21,13 +21,13 @@ func TestBuiltInSkills(t *testing.T) {
 	}
 	want := []string{
 		"claude/skills/bothy/SKILL.md",
+		"claude/skills/bothy/reference/php/compose.dev.yml",
+		"claude/skills/bothy/reference/php/docker/custom_php.ini",
+		"claude/skills/bothy/reference/php/docker/dev.Dockerfile",
+		"claude/skills/bothy/reference/php/docker/ldap.conf",
+		"claude/skills/bothy/reference/php/docker/recheck_files.ini",
 		"claude/skills/bothy/reference/rust/compose.dev.yml",
 		"claude/skills/bothy-lando-migrate/SKILL.md",
-		"claude/skills/bothy-lando-migrate/reference/compose.dev.yml",
-		"claude/skills/bothy-lando-migrate/reference/docker/custom_php.ini",
-		"claude/skills/bothy-lando-migrate/reference/docker/dev.Dockerfile",
-		"claude/skills/bothy-lando-migrate/reference/docker/ldap.conf",
-		"claude/skills/bothy-lando-migrate/reference/docker/recheck_files.ini",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("built in %v, want %v", got, want)

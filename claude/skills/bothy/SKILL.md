@@ -188,11 +188,42 @@ of it: in a Rust app `appserver` means the app, not the signpost.
   and `bothy cargo clippy` for style and checks.
 - `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
 - To set a Rust app up for bothy, start from `reference/rust/compose.dev.yml`
-  beside this file and replace `{{app}}` with the folder's name. Leave any
+  beside this file and replace `{{app}}` with the folder's name. It has the
+  database, redis, a mail catcher and the signpost. The S3 server sits between MINIO marker
+  comments: keep it (and `minio:` under `volumes:`) only if the app stores
+  files in S3, and remove the marker comments either way. Leave any
   compose file the app already has alone unless the developer says it can go.
+- The app runs outside Docker, so it can't reach those services by name.
+  bothy passes it `DATABASE_URL`, `REDIS_URL`, `MAIL_HOST` and `MAIL_PORT`,
+  and (with the S3 server) `AWS_ENDPOINT` each time it runs it, whatever
+  `.env` says. The other
+  settings are the developer's to put in `.env`, and the reference file
+  lists the S3 ones. Tell them which lines; don't edit `.env` yourself.
+- Laravel for Rust ships no SMTP mailer. Mail reaches the mail catcher
+  (`https://mail-<app>.bothy.localhost`) only if the app has an SMTP mailer
+  added and `MAIL_MAILER=smtp` in `.env`. If it hasn't, say so; adding a
+  dependency is the developer's decision.
   The app needs `database-mysql` among laravel-rust's features in
   `Cargo.toml`, and `middleware.trust_proxies(["*"]);` in `src/app.rs`, so
   that its links are https behind the proxy.
+
+## The reference files
+
+The files an app needs to run under bothy are beside this file:
+
+- `reference/php/`: `compose.dev.yml` and the `docker/` files a PHP app's
+  development image is built from. An app coming from lando is set up from
+  these by the `bothy-lando-migrate` skill (`bothy install-skills --all`
+  installs it), which says how to fill them in. For a PHP app that never
+  used lando the same rules apply: `{{app}}` is the folder's name, each
+  optional service sits between marker comments and stays only if the app
+  uses it, `{{cache}}` and `{{mail}}` are the host names in the app's
+  `.env.example`, and `docker/dev.Dockerfile` wants the app's PHP version.
+- `reference/rust/compose.dev.yml`: the same for a Laravel for Rust app
+  (see above).
+
+Never overwrite a file the app already has without showing the developer
+the difference and asking.
 
 ## Checklist: a developer's machine
 

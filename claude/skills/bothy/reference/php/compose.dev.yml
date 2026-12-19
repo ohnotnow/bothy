@@ -1,4 +1,4 @@
-# From the bothy-lando-migrate skill, reference set 1.
+# From the bothy skill, reference set 1.
 #
 # Local development for {{app}}.  This file is for developers: nothing here is
 # used by QA or production, which have their own deploy files.  If you add a

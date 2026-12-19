@@ -7,8 +7,9 @@ description: Move a Laravel app's local development from lando to bothy (plain D
 
 This converts one app, in the folder you are in, from lando to bothy for
 local development. It writes `compose.dev.yml` and a small development-only
-Dockerfile from the copies in this skill's `reference/` folder. It works with
-the `bothy` skill: read that too.
+Dockerfile from the copies in the `bothy` skill's `reference/php/` folder.
+That skill is installed beside this one (`../bothy/` from this file): read
+it too.
 
 **It leaves alone everything QA, CI and production use:** the app's own
 `Dockerfile`, its CI file and its deploy or stack files. Moving those is a
@@ -26,16 +27,19 @@ the result themselves.
 
 ## The reference files
 
-Everything in `reference/` goes into the app at the same path:
+They are in the `bothy` skill, in its `reference/php/` folder
+(`../bothy/reference/php/` from this file). Everything in that folder goes
+into the app at the same path:
 
 - `compose.dev.yml`
 - `docker/dev.Dockerfile`
 - `docker/custom_php.ini`, `docker/ldap.conf`, `docker/recheck_files.ini`
   (the dev Dockerfile copies these in; most apps already have the first two)
 
-Every reference file carries a line saying "From the bothy-lando-migrate
-skill, reference set N." Keep that line in the copy you write. Don't add it
-to an app's own file that you leave as it is.
+Every reference file carries a line saying "From the bothy skill, reference
+set N." Keep that line in the copy you write. Don't add it to an app's own
+file that you leave as it is. A copy made before the files moved says "From
+the bothy-lando-migrate skill": the set numbers are the same ones.
 
 Placeholders in `compose.dev.yml`:
 
@@ -63,7 +67,7 @@ Placeholders in `compose.dev.yml`:
   3. In step 7, tell the developer which lines their own `.env` needs
      (for example `MAIL_HOST=sendmailhog`), since you can't read it.
 
-Copy from `reference/`, not from another converted app: other apps' copies
+Copy from `reference/php/`, not from another converted app: other apps' copies
 may be older, or carry settings only that app needs.
 
 ## 1. Before changing anything

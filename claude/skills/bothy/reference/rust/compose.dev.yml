@@ -5,11 +5,18 @@
 #
 # A Rust app runs on your Mac, not in a container: your editor builds it there
 # anyway, and the binary cargo makes is a Mac program.  So this file holds only
-# what the app needs around it: the database, and a "signpost" that tells the
-# bothy proxy where on your Mac the app is listening.
+# what the app needs around it: the database, redis, a mail catcher, and a
+# "signpost" that tells the bothy proxy where on your Mac the app is listening.
+#
+# The app can't use the service names below as host names, as an app in a
+# container would: it is outside Docker.  It reaches each service through a
+# port on 127.0.0.1 that Docker picks afresh on every start, and bothy tells
+# the app where they are when it runs it: DATABASE_URL, REDIS_URL, MAIL_HOST
+# and MAIL_PORT, and (with the S3 server) AWS_ENDPOINT, whatever your .env
+# says for those.
 #
 #   bothy start    (docker compose -f compose.dev.yml up -d, with SERVER_PORT set to a free port)
-#   bothy info     the app's address, the port it runs on, and the database's port
+#   bothy info     the app's address, the port it runs on, and the other services' ports
 #   bothy stop     (docker compose -f compose.dev.yml down: stops everything, keeps the database)
 #
 # The app answers at https://{{app}}.bothy.localhost once it is running on the
@@ -59,8 +66,103 @@ services:
       timeout: 5s
       retries: 20
 
+  redis:
+    # redis 8.4.4, the same pin as the team's deploy files.  For the cache,
+    # sessions and queues, when your .env chooses redis for them
+    # (CACHE_STORE=redis and so on).  bothy passes the app REDIS_URL.
+    image: redis@sha256:2682db57264ed5a15c2f2b7e9b4305bb5f1501bffc651ca1be6689a0a7d4c016
+    ports:
+      - "127.0.0.1::6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mail:
+    # mailpit, the same pin as the team's QA deploy files: it catches every
+    # email the app sends and shows it as the person would see it.  Laravel
+    # for Rust ships no SMTP mailer, so the app needs one added (for example
+    # the smtp-for-laravel crate) and MAIL_MAILER=smtp in your .env.  bothy
+    # passes the app MAIL_HOST and MAIL_PORT.
+    image: axllent/mailpit:v1.30.1@sha256:3bd7c2f2696deb35a4780d152b404dceec99cb041b942c0877b3b22384714f85
+    # 1025 is where the app sends mail.  8025 is the page to read it on, also
+    # at https://mail-{{app}}.bothy.localhost; `bothy start --lan` opens that
+    # one to the network for that start only.
+    ports:
+      - "127.0.0.1::1025"
+      - "${BOTHY_BIND:-127.0.0.1}::8025"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.mail-{{app}}.rule=Host(`mail-{{app}}.bothy.localhost`)
+      - traefik.http.services.mail-{{app}}.loadbalancer.server.port=8025
+    networks:
+      - default
+      - bothy
+
+  # ---- MINIO: only if the app stores files in S3 ----
+  minio:
+    # RustFS, an S3 server, under the name the team's PHP apps use for it.
+    # bothy passes the app AWS_ENDPOINT.  The rest goes in your .env:
+    #   FILESYSTEM_DISK=s3
+    #   AWS_ACCESS_KEY_ID=minioadmin
+    #   AWS_SECRET_ACCESS_KEY=minioadmin
+    #   AWS_BUCKET=<a name>
+    #   AWS_USE_PATH_STYLE_ENDPOINT=true
+    # rustfs/rustfs:1.0.6, pinned 2026-11-24
+    image: rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    environment:
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: minioadmin
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+    # a named volume, so uploads survive a stop (bothy destroy removes it).
+    # RustFS stores each upload in its own format (a folder holding an
+    # xl.meta file), not as a plain file: browse them in the console below.
+    volumes:
+      - minio:/data
+    # 9000 is the S3 address the app uses; 9001 is the console, also at
+    # https://minio-{{app}}.bothy.localhost
+    ports:
+      - "127.0.0.1::9000"
+      - "127.0.0.1::9001"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.minio-{{app}}.rule=Host(`minio-{{app}}.bothy.localhost`)
+      - traefik.http.services.minio-{{app}}.loadbalancer.server.port=9001
+    networks:
+      - default
+      - bothy
+
+  minio-bucket:
+    # one-shot: makes the bucket named by AWS_BUCKET in .env if it isn't
+    # there yet, then exits.  Any S3 client would do; this one is maintained.
+    # amazon/aws-cli:2.41.1, pinned 2026-11-24
+    image: amazon/aws-cli:2.41.1@sha256:538a9a80bc7c78e3228bc65100404a5dbd89ad812a547004c05ea20109543432
+    depends_on:
+      - minio
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_DEFAULT_REGION: us-east-1
+      BUCKET: "${AWS_BUCKET:-}"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$$BUCKET" ]; then echo "AWS_BUCKET is not set in .env: no bucket made"; exit 0; fi
+        for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+          aws --endpoint-url http://minio:9000 s3api head-bucket --bucket "$$BUCKET" 2>/dev/null && exit 0
+          aws --endpoint-url http://minio:9000 s3 mb "s3://$$BUCKET" && exit 0
+          sleep 1
+        done
+        echo "could not make the bucket $$BUCKET: is minio up?" >&2
+        exit 1
+  # ---- end of MINIO ----
+
 volumes:
   database:
+  minio:    # MINIO only
 
 networks:
   # the shared network the bothy proxy watches; bothy creates it

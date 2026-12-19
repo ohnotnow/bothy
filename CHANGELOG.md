@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bothy watch` in a Laravel for Rust app also rebuilds and restarts the app when its code changes (`src/`, `database/`, `build.rs`, `Cargo.toml`, `Cargo.lock` or `.env`), beside rebuilding the assets when `resources/` changes. It needs the stack up. The old copy serves until the new one is built, and carries on if the build fails.
 - `bothy --no-sandbox <command>` runs cargo and a Rust app's program without the macOS sandbox, for that one command, in case a new Laravel for Rust needs something the rules don't allow yet. It needs a terminal, so an agent can't use it, and bothy says each time that the sandbox is off.
 - The `bothy` skill tells agents to use `bothy cargo` in a Rust app, and not to work round a refusal or a sandbox block.
+- The reference `compose.dev.yml` for a Rust app gains redis, a mail catcher (mailpit), and an optional S3 server (RustFS, with its bucket made on start), as the PHP one has. A Rust app runs outside Docker, so bothy tells it where they are when it runs it: `REDIS_URL`, `MAIL_HOST` and `MAIL_PORT`, and `AWS_ENDPOINT`, beside `DATABASE_URL`, whatever `.env` says. Laravel for Rust ships no SMTP mailer, so the app needs one added before mail reaches the catcher.
+
+### Changed
+- The files a PHP app needs to run under bothy (`compose.dev.yml` and the `docker/` folder) moved from the `bothy-lando-migrate` skill into the `bothy` skill, as `reference/php/`, beside the Rust app's `reference/rust/`. The migration skill works from them there. `install-skills` never deletes anything, so a machine with the migration skill installed keeps its old copies: delete `~/.claude/skills/bothy-lando-migrate/reference/`.
 
 ## [0.13.0] - 2026-12-11
 ### Changed
