@@ -1,0 +1,11 @@
+; Checking a server's certificate with macOS's own trust service, for rules
+; that reach the internet over HTTPS: cargo audit (audit.sb) and an app with
+; the internet label (internet.sb). rustls-platform-verifier, which both
+; cargo-audit and laravel-rust's HTTP client (through reqwest) use, asks
+; trustd rather than carrying a list of its own. Without these every HTTPS
+; connection fails with "invalid peer certificate: OSStatus -26276".
+; cargo itself carries its own list, so the dependency rules don't need them.
+(allow mach-lookup
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.SecurityServer"))

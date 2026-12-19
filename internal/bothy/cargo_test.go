@@ -160,6 +160,41 @@ func TestCargoDependencyCommandsRunUnderTheDependencyRules(t *testing.T) {
 	}
 }
 
+// cargo audit reads Cargo.lock and runs no code, but needs the network for
+// the advisory database. bothy audit is the same in a Rust app.
+func TestCargoAuditRunsUnderTheAuditRules(t *testing.T) {
+	for _, args := range []string{"cargo audit", "audit", "audit --deny warnings"} {
+		t.Run(args, func(t *testing.T) {
+			a, calls := cargoApp(t)
+			writeFile(t, filepath.Join(a.Dir, ComposeFile), "services: {}\n")
+			a.HasCargoAudit = func() bool { return true }
+			if code := a.Main(words(args)); code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, errText(a))
+			}
+			if len(*calls) != 1 || profile(t, (*calls)[0]) != sandboxBase+sandboxDeps+sandboxAudit+sandboxTrust {
+				t.Fatalf("calls: %v", *calls)
+			}
+			want := append([]string{"audit"}, strings.Fields(strings.TrimPrefix(strings.TrimPrefix(args, "cargo "), "audit"))...)
+			if got := cargoArgs(t, (*calls)[0]); !slices.Equal(got, want) {
+				t.Errorf("cargo %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// cargo-audit is a program of its own, and installing it is the developer's
+// call, so bothy says how rather than failing with cargo's "no such command".
+func TestCargoAuditSaysWhenCargoAuditIsMissing(t *testing.T) {
+	a, calls := cargoApp(t)
+	a.HasCargoAudit = func() bool { return false }
+	if code := a.Main(words("cargo audit")); code != 1 || len(*calls) != 0 {
+		t.Errorf("exit %d, calls %v", code, *calls)
+	}
+	if !strings.Contains(errText(a), "cargo install cargo-audit --locked") {
+		t.Errorf("stderr %q", errText(a))
+	}
+}
+
 func TestCargoFmtRunsUnderTheFmtRules(t *testing.T) {
 	a, calls := cargoApp(t)
 	if code := a.Main(words("cargo fmt")); code != 0 {
@@ -366,7 +401,7 @@ func TestSandboxHidesEnvFiles(t *testing.T) {
 	can := func(rules, redirect, name string) bool {
 		return canOpen(sandboxExec, rules, project, redirect, name)
 	}
-	for rulesName, rules := range map[string]string{"build": sandboxBuild, "deps": sandboxDeps, "fmt": sandboxFmt} {
+	for rulesName, rules := range map[string]string{"build": sandboxBuild, "deps": sandboxDeps, "fmt": sandboxFmt, "audit": sandboxDeps + sandboxAudit + sandboxTrust} {
 		for _, name := range secrets {
 			if can(rules, "<", name) {
 				t.Errorf("%s rules: %s is readable", rulesName, name)
@@ -541,6 +576,28 @@ func TestCargoFailurePassesOnTheExitCodeAlone(t *testing.T) {
 		if code := a.Main(words(cmd)); code != 101 || strings.Contains(errText(a), "sandbox may") {
 			t.Errorf("%s: exit %d, stderr %q", cmd, code, errText(a))
 		}
+	}
+}
+
+// cargo audit may update the advisory database in cargo's folder, and the
+// app's code stays read-only.
+func TestSandboxAuditRulesAddTheAdvisoryDatabase(t *testing.T) {
+	sandboxExec := needsSandboxExec(t)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"src/main.rs", ".cargo/advisory-db/x", ".cargo/advisory-db.lock", ".cargo/bin/cargo-audit"} {
+		writeFile(t, filepath.Join(project, name), "x\n")
+	}
+	writes := map[string]bool{".cargo/advisory-db/x": true, ".cargo/advisory-db.lock": true, "src/main.rs": false, ".cargo/bin/cargo-audit": false}
+	for name, want := range writes {
+		if canOpen(sandboxExec, sandboxDeps+sandboxAudit+sandboxTrust, project, ">>", name) != want {
+			t.Errorf("writing %s: allowed %v, want %v", name, !want, want)
+		}
+	}
+	if canOpen(sandboxExec, sandboxDeps, project, ">>", ".cargo/advisory-db/x") {
+		t.Error("the dependency rules can write the advisory database")
 	}
 }
 

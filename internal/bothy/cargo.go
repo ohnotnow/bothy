@@ -32,6 +32,10 @@ var (
 	sandboxLan string
 	//go:embed sandbox/internet.sb
 	sandboxInternet string
+	//go:embed sandbox/audit.sb
+	sandboxAudit string
+	//go:embed sandbox/trust.sb
+	sandboxTrust string
 )
 
 // cargoRules is one set of sandbox rules, and what it allows in a few words.
@@ -44,6 +48,9 @@ var (
 	buildRules = cargoRules{sandboxBuild, "no network, writes only target/"}
 	depsRules  = cargoRules{sandboxDeps, "network on, writes only Cargo.toml, Cargo.lock and cargo's downloads"}
 	fmtRules   = cargoRules{sandboxFmt, "no network, writes the app's files except .git and .env"}
+	// cargo audit: the dependency rules, plus the advisory database and the
+	// system's certificate checks
+	auditRules = cargoRules{sandboxDeps + sandboxAudit + sandboxTrust, "network on, writes only Cargo.toml, Cargo.lock, cargo's downloads and the advisory database"}
 	// running the tests, once they are built: what the app itself may do,
 	// plus cargo's own output folder
 	testRules = cargoRules{sandboxBuild + sandboxRun + sandboxTest, "this Mac's network only, writes only target/ and storage/"}
@@ -101,6 +108,12 @@ func cmdCargo(a *App, args []string) int {
 		steps = []cargoStep{{rules: depsRules, args: args}}
 	case sub == "fmt":
 		steps = []cargoStep{{rules: fmtRules, args: args}}
+	case sub == "audit":
+		if !a.dryRun && a.HasCargoAudit != nil && !a.HasCargoAudit() {
+			fmt.Fprintln(a.Stderr, "bothy: cargo audit needs cargo-audit, which isn't installed. It is the developer's to install, outside bothy: cargo install cargo-audit --locked")
+			return 1
+		}
+		steps = []cargoStep{{rules: auditRules, args: args}}
 	default:
 		// download anything missing first, so the build itself needs no network
 		steps = []cargoStep{{rules: depsRules, args: []string{"fetch"}}, {rules: buildRules, args: args}}
@@ -332,6 +345,19 @@ func findCargo() string {
 		return ""
 	}
 	return path
+}
+
+// findCargoAudit reports whether cargo-audit is installed where cargo looks
+// for its subcommands: on PATH, or in cargo's own bin folder.
+func findCargoAudit() bool {
+	if _, err := exec.LookPath("cargo-audit"); err == nil {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	return fileExists(filepath.Join(envOr("CARGO_HOME", filepath.Join(home, ".cargo")), "bin", "cargo-audit"))
 }
 
 // findSandboxExec returns macOS's sandbox-exec, or "" where there is none.

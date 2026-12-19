@@ -194,7 +194,7 @@ func (a *App) sandboxedApp(rules, binary, tmp string, services []string) (env, a
 		return nil, nil, 1
 	default:
 		if a.internet() {
-			rules += sandboxInternet
+			rules += sandboxInternet + sandboxTrust
 			fmt.Fprintf(a.Stderr, "bothy: the app can reach the internet, not this Mac only (%s, from %s at the last start)\n", internetLabel, ComposeFile)
 		}
 		argv = append(append([]string{a.SandboxExec, "-p", sandboxBase + rules}, params...), binary)

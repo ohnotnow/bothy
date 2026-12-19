@@ -79,6 +79,7 @@ running it.
 | --- | --- |
 | `bothy artisan <args>` | `php artisan <args>` in `appserver` (in a Rust app, one of the app's own commands: see below) |
 | `bothy composer <args>` | `composer <args>` in `appserver` |
+| `bothy audit [args]` | checks the dependencies for known security problems: `composer audit`, or in a Rust app `cargo audit` (read-only) |
 | `bothy cargo <args>` | `cargo <args>` on the Mac in a sandbox, for a Laravel for Rust app: `build`, `check`, `clippy`, `fmt`, `add`, `update` and the like |
 | `bothy test [args]` | `php artisan test [args]` (in a Rust app, `cargo test [args]`) |
 | `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]` (in a Rust app, `cargo test <filter> [args]`) |
@@ -197,6 +198,10 @@ them, and running them follows the rule above about migrations.
   `bothy cargo add` for packages, `bothy test` for tests, `bothy cargo fmt`
   and `bothy cargo clippy` for style and checks.
 - `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
+- `bothy audit` (or `bothy cargo audit`) runs `cargo audit`, which checks
+  `Cargo.lock` against the published security advisories. It needs
+  cargo-audit installed; if bothy says it isn't, tell the developer the
+  command it gives rather than installing it yourself.
 - To set a Rust app up for bothy, start from `reference/rust/compose.dev.yml`
   beside this file and replace `{{app}}` with the folder's name. It has the
   database, redis, a mail catcher and the signpost. The S3 server sits between MINIO marker

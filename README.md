@@ -160,6 +160,7 @@ bothy only runs in a folder with a `compose.dev.yml` (`bothy cargo` needs a `Car
 | `bothy artisan <args>` | `php artisan <args>` in the `appserver` container. In a Rust app, one of the app's own commands (see [Running a Rust app's commands](#running-a-rust-apps-commands)) |
 | `bothy tinker` | `php artisan tinker` |
 | `bothy composer <args>` | `composer <args>` in `appserver` |
+| `bothy audit [args]` | checks the app's dependencies against the published security advisories: `composer audit [args]` in `appserver`, or in a Rust app `cargo audit [args]` (see [Rust apps and bothy cargo](#rust-apps-and-bothy-cargo)) |
 | `bothy cargo <args>` | `cargo <args>` on this machine, inside a macOS sandbox, for a Laravel for Rust app (see [Rust apps and bothy cargo](#rust-apps-and-bothy-cargo)) |
 | `bothy test [args]` | `php artisan test [args]`. In a Rust app, `cargo test [args]` against a database of bothy's own (see [Testing a Rust app](#testing-a-rust-app)) |
 | `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]`. In a Rust app, `cargo test <filter> [args]` |
@@ -201,6 +202,7 @@ A Laravel for Rust app is built on your Mac, not in a container: your editor's r
 | --- | --- | --- |
 | `add`, `remove`, `update`, `fetch`, `generate-lockfile` | on | `Cargo.toml`, `Cargo.lock` and cargo's download folders in `~/.cargo` |
 | `fmt` | off | the app's files, except `.git`, `.env` and editor settings |
+| `audit` | on | as the dependency commands, plus the advisory database in `~/.cargo/advisory-db` |
 | everything else (`build`, `check`, `clippy`, `doc` ...) | off | `target/` only |
 
 The dependency commands download crates but run none of their code, which is why they are the only ones with the network. Before a build, bothy runs `cargo fetch` under the dependency rules, so the build itself needs no network.
@@ -209,7 +211,9 @@ bothy also passes cargo only the environment variables it needs (`PATH`, `HOME`,
 
 It refuses `run`, `test` and `bench` (they run the app's code, which needs its `.env` and database: `bothy start` runs the app, `bothy artisan` runs its commands and `bothy test` runs its tests), `fix` and `clippy --fix` (they compile and then rewrite your source), and commands that reach outside the app (`install`, `publish`, `login`, `new` ...).
 
-A sandbox refusal can look like something else: "Operation not permitted" on a path, "too many open files", or a missing executable. When cargo fails, bothy says which rules it ran under, as a reminder.
+`cargo audit` reads `Cargo.lock` and checks it against the RustSec advisory database, which it downloads from GitHub, and against crates.io for yanked versions. It runs none of the app's code. It is a program of its own, which you install once with `cargo install cargo-audit --locked`; until then bothy says so. `bothy audit` runs it too, so the same command works in a PHP app and a Rust app.
+
+A sandbox refusal can look like something else: "Operation not permitted" on a path, "File exists", "too many open files", or a missing executable. bothy doesn't add anything to cargo's own message, so keep these in mind when a failure makes no sense.
 
 On Linux there is no sandbox-exec, so `bothy cargo` runs cargo unsandboxed and says so.
 

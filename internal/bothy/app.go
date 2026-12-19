@@ -80,6 +80,9 @@ type App struct {
 	GOOS string
 	// CargoPath is cargo's path; "" when it isn't on PATH.
 	CargoPath string
+	// HasCargoAudit reports whether cargo-audit is installed; nil skips the
+	// check bothy cargo audit makes first.
+	HasCargoAudit func() bool
 	// SandboxExec is macOS's /usr/bin/sandbox-exec; "" when it is missing.
 	SandboxExec string
 	// Host runs a program on this machine in the app folder, attached to the
@@ -159,6 +162,7 @@ func init() {
 		{"pest", "[args]", "run vendor/bin/pest in the app container", true, cmdPest},
 		{"lint", "[args]", "run pint in the app container (fixes files; --test only checks)", true, cmdLint},
 		{"pint", "[args]", "same as lint", true, cmdLint},
+		{"audit", "[args]", "check the app's dependencies for known security problems (composer audit; a Rust app: cargo audit)", true, cmdAudit},
 		{"ci", "", "run the team's usual CI checks: env keys, stray dd/dump, composer audit, pint, tests on MariaDB", true, cmdCi},
 		{"mfs", "[args]", "wipe the database: migrate:fresh, seeding with TestDataSeeder (or --seeder=X; a Rust app: test_data)", true, cmdMfs},
 		{"horizon", "", "run horizon in the foreground (ctrl-c to stop); in a Rust app, its queue worker", true, cmdHorizon},
@@ -195,38 +199,39 @@ func Main(args []string, skills fs.FS) int {
 		return 1
 	}
 	a := &App{
-		Dir:         dir,
-		Interactive: isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		Stdin:       os.Stdin,
-		Stdout:      os.Stdout,
-		Stderr:      os.Stderr,
-		Run:         runDocker,
-		Output:      outputDocker,
-		Pipe:        pipeDocker,
-		ConfigDir:   filepath.Join(config, "bothy"),
-		BackupDir:   os.TempDir(),
-		Mkcert:      findMkcert(),
-		Npm:         findNpm(dir),
-		Cloudflared: findCloudflared(),
-		Git:         findGit(dir),
-		LanAddress:  findLanAddress,
-		ReleaseURL:  LatestReleaseAPI,
-		Exe:         executable(),
-		TryBinary:   tryBinary,
-		Skills:      skills,
-		ClaudeDir:   DefaultClaudeDir(),
-		GOOS:        runtime.GOOS,
-		CargoPath:   findCargo(),
-		SandboxExec: findSandboxExec(),
-		Host:        runHost(dir),
-		Quiet:       runQuiet(dir),
-		XcodeDir:    findXcodeDir,
-		PortFree:    portFree,
-		LanOpen:     lanOpen,
-		RouteStatus: routeStatus,
-		Launch:      launch(dir),
-		Pgrep:       pgrep,
-		Terminate:   terminate,
+		Dir:           dir,
+		Interactive:   isTerminal(os.Stdin) && isTerminal(os.Stdout),
+		Stdin:         os.Stdin,
+		Stdout:        os.Stdout,
+		Stderr:        os.Stderr,
+		Run:           runDocker,
+		Output:        outputDocker,
+		Pipe:          pipeDocker,
+		ConfigDir:     filepath.Join(config, "bothy"),
+		BackupDir:     os.TempDir(),
+		Mkcert:        findMkcert(),
+		Npm:           findNpm(dir),
+		Cloudflared:   findCloudflared(),
+		Git:           findGit(dir),
+		LanAddress:    findLanAddress,
+		ReleaseURL:    LatestReleaseAPI,
+		Exe:           executable(),
+		TryBinary:     tryBinary,
+		Skills:        skills,
+		ClaudeDir:     DefaultClaudeDir(),
+		GOOS:          runtime.GOOS,
+		CargoPath:     findCargo(),
+		HasCargoAudit: findCargoAudit,
+		SandboxExec:   findSandboxExec(),
+		Host:          runHost(dir),
+		Quiet:         runQuiet(dir),
+		XcodeDir:      findXcodeDir,
+		PortFree:      portFree,
+		LanOpen:       lanOpen,
+		RouteStatus:   routeStatus,
+		Launch:        launch(dir),
+		Pgrep:         pgrep,
+		Terminate:     terminate,
 	}
 	return a.Main(args)
 }

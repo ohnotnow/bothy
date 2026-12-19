@@ -1,0 +1,9 @@
+; cargo audit: on top of deps.sb (the network, and cargo's downloads, which
+; it updates to spot yanked crates) and trust.sb (the certificate checks), it
+; may update the RustSec advisory database, a git clone in cargo's folder,
+; and the lock files beside it. It reads Cargo.lock and runs no code from the
+; app or its dependencies.
+(allow file-write*
+  (subpath (string-append (param "CARGO_HOME") "/advisory-db"))
+  (literal (string-append (param "CARGO_HOME") "/advisory-db.lock"))
+  (literal (string-append (param "CARGO_HOME") "/advisory-db..lock")))

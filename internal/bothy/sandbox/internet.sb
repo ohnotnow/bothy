@@ -3,6 +3,8 @@
 ; system's name lookup service.  For an app that calls an outside service
 ; while it runs, such as an AI API or single sign-on.
 ;
+; bothy adds trust.sb with it, so HTTPS certificates can be checked.
+;
 ; As in deps.sb, the allow names what it means.  With no address after it,
 ; it would cover unix sockets too, and Docker's socket is one.
 (allow network-outbound

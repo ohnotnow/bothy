@@ -1041,7 +1041,7 @@ func TestRustAppWithTheInternetLabelCanReachTheInternet(t *testing.T) {
 		if len(f.ran) > 0 {
 			rules = append([]string{f.ran[0].name}, f.ran[0].args...)
 		}
-		if got := strings.Contains(rules[2], sandboxInternet); got != c.internet {
+		if got := strings.Contains(rules[2], sandboxInternet) && strings.Contains(rules[2], sandboxTrust); got != c.internet {
 			t.Errorf("%s: internet rules %v, want %v", c.cmd, got, c.internet)
 		}
 		if got := strings.Contains(errText(a), "the app can reach the internet"); got != c.internet {
