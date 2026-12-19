@@ -146,9 +146,6 @@ func (a *App) runCargo(steps []cargoStep) int {
 	defer cleanup()
 	for _, s := range steps {
 		if code := run(s); code != 0 {
-			if !a.noSandbox {
-				fmt.Fprintf(a.Stderr, "bothy: cargo %s ran in bothy's sandbox (%s). If it failed on a file or the network, the sandbox may be why, even if the message says otherwise (for example \"Operation not permitted\" or \"too many open files\").\n", s.args[0], s.rules.allows)
-			}
 			return code
 		}
 	}

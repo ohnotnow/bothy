@@ -51,12 +51,18 @@ running it.
   files. If `bothy cargo` refuses a command (`run`, `test`, `fix`,
   `clippy --fix`, `install` and others), tell the developer; don't run it
   with bare `cargo` instead. Fix what clippy reports by editing the code.
-  If a command fails with "Operation not permitted", "too many open files"
-  or a missing file that does exist, the sandbox may have blocked it: tell
-  the developer what failed rather than working round it. `bothy
-  --no-sandbox` is the developer's way to run one command without the
-  sandbox. It refuses to run without a terminal: don't try it, and don't
-  look for a way round that.
+- **In a Rust app, some commands run in a macOS sandbox:** `bothy cargo`,
+  `test` and `testf`, `artisan`, `mfs` and `horizon`, and the app that
+  `bothy start` runs. bothy doesn't say when the sandbox has blocked
+  something, and a block often shows up as an odd error: "Operation not
+  permitted", "File exists" or "too many open files" where none makes sense,
+  or a file reported missing that is there. If something fails in a way the
+  code doesn't explain, it *might* be the sandbox: tell the developer what
+  failed rather than working round it. An ordinary error from the app (a
+  missing seeder, a failed migration, a compile error) is the app's, not the
+  sandbox's. `bothy --no-sandbox` is the developer's way to run one command
+  without the sandbox. It refuses to run without a terminal: don't try it,
+  and don't look for a way round that.
 - Run bothy from the app's top folder. It refuses to run anywhere without a
   `compose.dev.yml` (`bothy cargo` without a `Cargo.toml`), and does not
   search parent folders.
@@ -155,6 +161,10 @@ in the background, in a sandbox. `bothy info` shows the port and whether
 anything is listening there. The app's output is in
 `target/bothy/app.log`, and `bothy logs --tail 50 appserver` shows the end
 of it: in a Rust app `appserver` means the app, not the signpost.
+If `bothy start` warns that the app answered 500, the app is running but
+its home page fails. Read the output bothy shows. On a fresh database it is
+usually migrations that haven't run: `bothy artisan migrate:status` shows
+them, and running them follows the rule above about migrations.
 
 - After changing the app's Rust code, nothing changes in the running app
   until it is rebuilt. Check your work with `bothy cargo check` or `bothy

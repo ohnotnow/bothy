@@ -149,24 +149,25 @@ func portFree(port int) bool {
 // routeReady waits for the proxy to learn the route to host, which takes it
 // a couple of seconds after the signpost starts. Until the app is running a
 // route answers 502 (nothing behind it), and a missing one answers 404. It
-// reports false only when the proxy still has no route at the end.
-func (a *App) routeReady(host string) bool {
+// reports false only when the proxy still has no route at the end, and
+// returns the status of the last answer (0 when it couldn't ask).
+func (a *App) routeReady(host string) (bool, int) {
 	if a.RouteStatus == nil || host == "" {
-		return true
+		return true, 0
 	}
 	var err error
+	var status int
 	for i := 0; i < routeTries; i++ {
-		var status int
 		if status, err = a.RouteStatus(host); err == nil && status != http.StatusNotFound {
-			return true
+			return true, status
 		}
 		a.sleep(routeWait)
 	}
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "bothy: couldn't check that the proxy has a route to %s: %v\n", host, err)
-		return true
+		return true, 0
 	}
-	return false
+	return false, status
 }
 
 // routeStatus asks the bothy proxy on this machine for https://host/ and
@@ -200,13 +201,15 @@ func (a *App) sleep(d time.Duration) {
 }
 
 // started ends start and rebuild: it prints the app's addresses, after
-// waiting, for a Rust app, until the proxy has its route.
+// waiting, for a Rust app, until the proxy has its route. The wait's GET /
+// is the app's first request, so a 500 there (on a fresh database, usually
+// the sessions table missing) is worth a warning, though the app is running.
 func (a *App) started() int {
-	routed, host := true, ""
+	routed, status, host := true, 0, ""
 	if a.port != 0 {
 		if _, hosts, ok := a.composePs(); ok && len(hosts) > 0 && hosts[0].Service == appService {
 			host = hosts[0].Host
-			routed = a.routeReady(host)
+			routed, status = a.routeReady(host)
 		}
 	}
 	fmt.Fprintln(a.Stdout)
@@ -214,6 +217,10 @@ func (a *App) started() int {
 	if !routed {
 		fmt.Fprintf(a.Stderr, "bothy: the proxy has no route to %s, so that address won't work. Run bothy stop, then bothy start.\n", host)
 		return 1
+	}
+	if status == http.StatusInternalServerError {
+		log := a.appLogPath()
+		fmt.Fprintf(a.Stderr, "bothy: the app is running, but https://%s/ answered 500 Internal Server Error. On a fresh database that is usually migrations that haven't run: bothy artisan migrate. The end of the app's output (%s):\n%s", host, log, logTail(log))
 	}
 	return code
 }

@@ -251,6 +251,27 @@ func TestRustStartWaitsForTheProxysRoute(t *testing.T) {
 	if !strings.Contains(outText(a), "https://app.bothy.localhost  (the app runs on this Mac, on port 8000)") {
 		t.Errorf("stdout %q", outText(a))
 	}
+	if strings.Contains(errText(a), "answered 500") {
+		t.Errorf("warned about a 500 it didn't get: %q", errText(a))
+	}
+}
+
+// The route wait's GET / is the app's first request. On a fresh database it
+// fails (no sessions table), and start says so rather than only "running".
+func TestRustStartWarnsWhenTheAppAnswers500(t *testing.T) {
+	a, _, _ := rustApp(t)
+	a.Output = fakeOutput(signpostPs("8000"))
+	answers := []int{404, 500}
+	asked := 0
+	a.RouteStatus = func(string) (int, error) { asked++; return answers[asked-1], nil }
+	if code := a.Main(words("start")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	for _, want := range []string{"https://app.bothy.localhost/ answered 500", "bothy artisan migrate", filepath.Join("target", "bothy", "app.log"), "the app's last words"} {
+		if !strings.Contains(errText(a), want) {
+			t.Errorf("stderr lacks %q: %q", want, errText(a))
+		}
+	}
 }
 
 func TestRustStartSaysWhenTheProxyHasNoRoute(t *testing.T) {
@@ -621,14 +642,15 @@ func TestRustArtisanStopsWhenTheBuildFails(t *testing.T) {
 	}
 }
 
-func TestRustArtisanPassesOnTheExitCodeAndNamesTheSandbox(t *testing.T) {
+// A failure is the app's to explain, so bothy adds nothing to it.
+func TestRustArtisanPassesOnTheExitCode(t *testing.T) {
 	a, _, f := rustApp(t)
 	withDatabase(a)
 	f.runCode = 3
 	if code := a.Main(words("artisan make:migration x")); code != 3 {
 		t.Errorf("exit %d, want 3", code)
 	}
-	if !strings.Contains(errText(a), "the app's sandbox") {
+	if strings.Contains(errText(a), "sandbox") {
 		t.Errorf("stderr %q", errText(a))
 	}
 }
@@ -703,9 +725,6 @@ func TestNoSandboxArtisanRunsTheAppsProgramItself(t *testing.T) {
 	project, _ := filepath.EvalSymlinks(a.Dir)
 	if len(f.ran) != 1 || f.ran[0].name != filepath.Join(project, "target", "debug", "app") || !slices.Equal(f.ran[0].args, []string{"migrate"}) {
 		t.Errorf("ran %q", f.ran)
-	}
-	if strings.Contains(errText(a), "may be why") {
-		t.Errorf("blamed a sandbox it didn't use: %q", errText(a))
 	}
 }
 

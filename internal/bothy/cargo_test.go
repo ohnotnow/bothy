@@ -533,16 +533,14 @@ func TestNoSandboxStillRefusesCargoRun(t *testing.T) {
 	}
 }
 
-// A failure in the sandbox says the sandbox may be why; a failure without it
-// has nothing to say about the sandbox.
-func TestCargoFailureMentionsTheSandboxOnlyWhenItRanInOne(t *testing.T) {
-	a, _ := cargoApp(t, 0, 101)
-	if code := a.Main(words("cargo build")); code != 101 || !strings.Contains(errText(a), "may be why") {
-		t.Errorf("sandboxed: exit %d, stderr %q", code, errText(a))
-	}
-	a, _ = cargoApp(t, 0, 101)
-	if code := a.Main(words("--no-sandbox cargo build")); code != 101 || strings.Contains(errText(a), "may be why") {
-		t.Errorf("unsandboxed: exit %d, stderr %q", code, errText(a))
+// A failure is cargo's to explain: bothy passes on its exit code and adds
+// nothing. The bothy skill tells agents what a sandbox block looks like.
+func TestCargoFailurePassesOnTheExitCodeAlone(t *testing.T) {
+	for _, cmd := range []string{"cargo build", "--no-sandbox cargo build"} {
+		a, _ := cargoApp(t, 0, 101)
+		if code := a.Main(words(cmd)); code != 101 || strings.Contains(errText(a), "sandbox may") {
+			t.Errorf("%s: exit %d, stderr %q", cmd, code, errText(a))
+		}
 	}
 }
 

@@ -222,6 +222,8 @@ A Rust app runs on your Mac, so its `compose.dev.yml` holds only the services ar
 - builds the app with `cargo fetch` and `cargo build`, under the same rules as `bothy cargo`, in your terminal, so you see any compile error. If the build fails, the app isn't started
 - starts the program cargo built in the background and waits until it is listening, then for the proxy to have its route
 
+Waiting for the route means asking for the app's home page, which makes it the app's first request. If that answers 500, `start` still ends with the app running, but warns you and shows the end of the app's output. On a fresh database that is usually migrations that haven't run (the sessions table is missing), so run `bothy artisan migrate`.
+
 ```
 The app's database is laravel on 127.0.0.1:54187 (bothy sets DATABASE_URL, whatever .env says)
 The app is running. Its output is in /Users/you/code/myapp/target/bothy/app.log

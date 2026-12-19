@@ -250,11 +250,7 @@ func (a *App) rustArtisan(args []string) int {
 			return 1
 		}
 	}
-	code = a.Host(env, argv[0], slices.Concat(argv[1:], args)...)
-	if code != 0 && a.GOOS == "darwin" && !a.noSandbox {
-		fmt.Fprintln(a.Stderr, "bothy: that ran in the app's sandbox (it can write only to storage/ and database/, and reach only this Mac). If it failed on a file or the network, the sandbox may be why, even if the message says otherwise.")
-	}
-	return code
+	return a.Host(env, argv[0], slices.Concat(argv[1:], args)...)
 }
 
 // modTime is when the file at path last changed: the zero time if it isn't

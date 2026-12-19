@@ -77,13 +77,18 @@ func parseLogs(args []string) logsWanted {
 	return w
 }
 
+// appLogPath is the file bothy start sends a Rust app's output to.
+func (a *App) appLogPath() string {
+	return filepath.Join(realPath(a.Dir), "target", appDir, "app.log")
+}
+
 func (a *App) rustLogs(args []string) int {
 	w := parseLogs(args)
 	docker := compose(append([]string{"logs"}, w.compose...)...)
 	if !w.app {
 		return a.Run(docker)
 	}
-	path := filepath.Join(realPath(a.Dir), "target", appDir, "app.log")
+	path := a.appLogPath()
 	if a.dryRun {
 		if w.containers {
 			a.Run(docker)
