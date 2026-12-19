@@ -212,8 +212,6 @@ func TestPhpOnlyCommandsSayWhatToUseInARustApp(t *testing.T) {
 		"shell":                "no app container",
 		"ssh":                  "no app container",
 		"pest --filter x":      "bothy test",
-		"lint":                 "bothy cargo fmt",
-		"pint --test":          "bothy cargo fmt",
 		"ci":                   "bothy cargo clippy",
 	}
 	for args, want := range cases {
@@ -230,6 +228,40 @@ func TestPhpOnlyCommandsSayWhatToUseInARustApp(t *testing.T) {
 				t.Errorf("stderr %q, want it to mention %q", errText(a), want)
 			}
 		})
+	}
+}
+
+// Pint fixes a PHP app's style; cargo fmt does the same for a Rust app, so
+// bothy lint runs it, with Pint's --test as fmt's --check.
+func TestRustLintRunsCargoFmt(t *testing.T) {
+	cases := map[string][]string{
+		"lint":              {"fmt"},
+		"lint --test":       {"fmt", "--check"},
+		"pint --test -- -v": {"fmt", "--check", "--", "-v"},
+	}
+	for args, want := range cases {
+		t.Run(args, func(t *testing.T) {
+			a, calls, f := rustApp(t)
+			if code := a.Main(words(args)); code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, errText(a))
+			}
+			if len(*calls) != 0 || len(f.cargo) != 1 || !slices.Equal(f.cargo[0], want) {
+				t.Fatalf("docker %q, cargo %q, want cargo %q", *calls, f.cargo, want)
+			}
+			if profile(t, f.cargoCalls[0]) != sandboxBase+sandboxFmt {
+				t.Error("not the fmt rules")
+			}
+		})
+	}
+}
+
+func TestRustLintRefusesDirty(t *testing.T) {
+	a, _, f := rustApp(t)
+	if code := a.Main(words("lint --dirty")); code != exitUsage || len(f.cargo) != 0 {
+		t.Errorf("exit %d, cargo %q", code, f.cargo)
+	}
+	if !strings.Contains(errText(a), "--dirty") {
+		t.Errorf("stderr %q", errText(a))
 	}
 }
 

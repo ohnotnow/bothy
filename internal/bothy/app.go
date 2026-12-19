@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -160,7 +161,7 @@ func init() {
 		{"test", "[args]", "run the tests", true, cmdTest},
 		{"testf", "<filter> [args]", "run the tests matching a filter", true, cmdTestf},
 		{"pest", "[args]", "run vendor/bin/pest in the app container", true, cmdPest},
-		{"lint", "[args]", "run pint in the app container (fixes files; --test only checks)", true, cmdLint},
+		{"lint", "[args]", "run pint in the app container (fixes files; --test only checks); a Rust app: cargo fmt", true, cmdLint},
 		{"pint", "[args]", "same as lint", true, cmdLint},
 		{"audit", "[args]", "check the app's dependencies for known security problems (composer audit; a Rust app: cargo audit)", true, cmdAudit},
 		{"ci", "", "run the team's usual CI checks: env keys, stray dd/dump, composer audit, pint, tests on MariaDB", true, cmdCi},
@@ -285,6 +286,10 @@ func (a *App) Main(args []string) int {
 		if c.name != name {
 			continue
 		}
+		if !passesArgs[c.name] && slices.ContainsFunc(cmdArgs, isHelpFlag) {
+			fmt.Fprintf(a.Stdout, "Usage: bothy %s\n\n%s\n", strings.TrimSpace(c.name+" "+c.usage), c.summary)
+			return 0
+		}
 		if c.needFile && !a.hasComposeFile() {
 			fmt.Fprintf(a.Stderr, "bothy: no %s in %s\n", ComposeFile, a.Dir)
 			return exitNotFound
@@ -298,6 +303,17 @@ func (a *App) Main(args []string) int {
 	fmt.Fprintf(a.Stderr, "bothy: unknown command %q (run 'bothy help')\n", name)
 	return exitUsage
 }
+
+// passesArgs are the commands whose arguments go on to another program, so
+// --help there is that program's: bothy pest --help lists Pest's flags, and
+// bothy artisan migrate --help explains migrate. Every other command answers
+// --help or -h itself, with its line from the help.
+var passesArgs = map[string]bool{
+	"artisan": true, "tinker": true, "composer": true, "cargo": true, "test": true, "testf": true,
+	"pest": true, "lint": true, "pint": true, "mfs": true, "horizon": true, "logs": true, "audit": true,
+}
+
+func isHelpFlag(s string) bool { return s == "--help" || s == "-h" }
 
 func (a *App) hasComposeFile() bool {
 	info, err := os.Stat(a.Dir + string(os.PathSeparator) + ComposeFile)
@@ -332,6 +348,7 @@ func (a *App) printHelp() {
 	fmt.Fprintln(a.Stdout)
 	fmt.Fprintln(a.Stdout, "--dry-run prints the docker commands instead of running them.")
 	fmt.Fprintln(a.Stdout, "--no-sandbox runs cargo and a Rust app's program without the macOS sandbox, for this command. It needs a terminal.")
+	fmt.Fprintln(a.Stdout, "bothy <command> --help shows that command's line. For a command that passes its arguments on (artisan, composer, cargo, pest ...), --help goes to that program.")
 }
 
 func cmdHelp(a *App, _ []string) int {

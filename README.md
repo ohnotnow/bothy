@@ -151,6 +151,7 @@ bothy only runs in a folder with a `compose.dev.yml` (`bothy cargo` needs a `Car
 
 | Command | What it runs |
 | --- | --- |
+| `bothy <command> --help` | that command's line from the help; for a command that passes its arguments on (`artisan`, `composer`, `cargo`, `pest` ...), the other program's help |
 | `bothy start [--lan]` | starts the proxy if needed, then `up -d --build --remove-orphans`, then shows `info`; `--lan` opens the app to the network (see [Opening an app to the network](#opening-an-app-to-the-network)) |
 | `bothy stop` | `down --remove-orphans` (keeps the database) |
 | `bothy rebuild [--lan]` | `down --remove-orphans`, `build --pull` (fresh base images), `up -d --remove-orphans`; keeps the database |
@@ -165,7 +166,7 @@ bothy only runs in a folder with a `compose.dev.yml` (`bothy cargo` needs a `Car
 | `bothy test [args]` | `php artisan test [args]`. In a Rust app, `cargo test [args]` against a database of bothy's own (see [Testing a Rust app](#testing-a-rust-app)) |
 | `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]`. In a Rust app, `cargo test <filter> [args]` |
 | `bothy pest [args]` | `vendor/bin/pest [args]`, so Pest's own flags and `bothy pest --help` work |
-| `bothy lint [args]` (or `pint`) | `vendor/bin/pint [args]`: fixes the code style; `--test` only checks, `--dirty` only looks at files with uncommitted changes. An app without Pint gets the command to add it |
+| `bothy lint [args]` (or `pint`) | `vendor/bin/pint [args]`: fixes the code style; `--test` only checks, `--dirty` only looks at files with uncommitted changes. An app without Pint gets the command to add it. In a Rust app, `bothy cargo fmt`, with `--test` as fmt's `--check` (there is no `--dirty`) |
 | `bothy ci` | the team's usual CI checks, before you push (see [Checking before you push](#checking-before-you-push)) |
 | `bothy mfs [args]` | wipes the database: `migrate:fresh --seed --seeder=TestDataSeeder [args]`; `--seeder=OtherSeeder` picks another seeder. In a Rust app the default is `test_data` |
 | `bothy horizon` | Horizon in the foreground (ctrl-c to stop). In a Rust app, the app's queue worker (`queue:work`) |
@@ -283,7 +284,7 @@ The tests never see your development database. bothy points them at a database o
 
 The test programs are built first, under the same rules as `bothy cargo build`. Running them then gets what the running app gets: `.env` (or `.env.testing` when the app has one), `storage/` and this Mac's network.
 
-The commands that run PHP in the app container have nothing to run in a Rust app, so each says what to use in its place: `composer` (`bothy cargo add` and friends), `pest` (`bothy test`), `lint` and `pint` (`bothy cargo fmt` and `bothy cargo clippy`), `ci`, `shell` and `tinker`.
+The commands that run PHP in the app container have nothing to run in a Rust app, so each says what to use in its place: `composer` (`bothy cargo add` and friends), `pest` (`bothy test`), `ci` (`bothy test`, `bothy cargo fmt --check` and `bothy cargo clippy`), `shell` and `tinker`. `lint` and `pint` run `bothy cargo fmt` instead, and `audit` runs `cargo audit`.
 
 ### Letting a Rust app reach the internet
 

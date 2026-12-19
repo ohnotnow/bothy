@@ -84,7 +84,7 @@ running it.
 | `bothy test [args]` | `php artisan test [args]` (in a Rust app, `cargo test [args]`) |
 | `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]` (in a Rust app, `cargo test <filter> [args]`) |
 | `bothy pest [args]` | `vendor/bin/pest [args]`, for Pest's own flags; `bothy pest --help` lists them |
-| `bothy lint [args]` (or `pint`) | `vendor/bin/pint [args]`, which rewrites files to fix their style; `--test` only checks, `--dirty` only touches files with uncommitted changes |
+| `bothy lint [args]` (or `pint`) | `vendor/bin/pint [args]`, which rewrites files to fix their style; `--test` only checks, `--dirty` only touches files with uncommitted changes (in a Rust app, `cargo fmt`; `--test` only checks) |
 | `bothy ci` | the team's usual CI checks (below) |
 | `bothy db-export [file]` | dumps the database to a file (default `<folder>-<date>-<time>.sql.gz`; never overwrites) |
 | `bothy logs --tail <n> [service]` | the last lines a service logged, e.g. `bothy logs --tail 50 appserver` (read-only) |
@@ -193,10 +193,11 @@ them, and running them follows the rule above about migrations.
   in the sandbox against a database of bothy's own (`bothy_ci`), so the
   developer's data is never touched, and they need the stack up. Don't run
   `cargo test` or `cargo run` yourself.
-- `bothy composer`, `shell`, `tinker`, `pest`, `lint` and `ci` are for PHP
-  apps. In a Rust app each stops and says what to use in its place:
-  `bothy cargo add` for packages, `bothy test` for tests, `bothy cargo fmt`
-  and `bothy cargo clippy` for style and checks.
+- `bothy composer`, `shell`, `tinker`, `pest` and `ci` are for PHP apps.
+  In a Rust app each stops and says what to use in its place: `bothy cargo
+  add` for packages, `bothy test` for tests, `bothy cargo clippy` for
+  checks. `bothy lint` works in a Rust app: it runs `bothy cargo fmt`, and
+  `bothy lint --test` only checks.
 - `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
 - `bothy audit` (or `bothy cargo audit`) runs `cargo audit`, which checks
   `Cargo.lock` against the published security advisories. It needs

@@ -249,7 +249,23 @@ func cmdPest(a *App, args []string) int {
 	return a.Run(a.inApp(append([]string{"php", "vendor/bin/pest"}, args...)...))
 }
 
+// cmdLint runs Pint, which fixes the code's style. In a Rust app the same job
+// is cargo fmt's: Pint's --test, which only checks, is fmt's --check, and
+// --dirty (only changed files) has no equivalent.
 func cmdLint(a *App, args []string) int {
+	if a.isRustApp() {
+		fmtArgs := []string{"fmt"}
+		for _, s := range args {
+			switch s {
+			case "--test":
+				s = "--check"
+			case "--dirty":
+				return a.usageError("cargo fmt can't format only the changed files, as Pint's --dirty does. bothy lint formats the whole app, and bothy lint --test only checks it.")
+			}
+			fmtArgs = append(fmtArgs, s)
+		}
+		return cmdCargo(a, fmtArgs)
+	}
 	if !a.hasVendorBin("pint") {
 		fmt.Fprintln(a.Stderr, "bothy: "+pintMissing)
 		return 1

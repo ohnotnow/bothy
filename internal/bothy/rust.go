@@ -37,14 +37,11 @@ var phpOnly = map[string]string{
 	"shell":    noShell,
 	"ssh":      noShell,
 	"pest":     "pest is for PHP apps. bothy test runs a Laravel for Rust app's tests.",
-	"lint":     noPint,
-	"pint":     noPint,
 	"ci":       "bothy ci doesn't cover Laravel for Rust apps yet. bothy test runs the tests, bothy cargo fmt --check checks the formatting, and bothy cargo clippy checks the code.",
 }
 
 const (
 	noShell = "there is no app container to open a shell in: a Laravel for Rust app runs on this Mac. bothy mysql opens its database."
-	noPint  = "pint is for PHP apps. bothy cargo fmt formats a Laravel for Rust app's code, and bothy cargo clippy checks it."
 )
 
 // isRustApp reports whether the app folder holds a Laravel for Rust app.
