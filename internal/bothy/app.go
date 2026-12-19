@@ -86,6 +86,11 @@ type App struct {
 	// terminal, with env as its whole environment, and returns its exit code.
 	// Used by bothy cargo.
 	Host func(env []string, name string, args ...string) int
+	// Quiet runs a program on this machine in the app folder, with env as its
+	// whole environment, discarding what it prints, and returns its exit
+	// code; nil skips the question. bothy artisan uses it to ask a Rust app
+	// whether it has a make: command.
+	Quiet func(env []string, name string, args ...string) int
 	// XcodeDir returns the developer tools folder the linker reads from (the
 	// Xcode app or the Command Line Tools); nil means /usr.
 	XcodeDir func() string
@@ -110,6 +115,12 @@ type App struct {
 	Terminate func(pid int) error
 
 	dryRun bool
+	// watching is set by bothy watch in a Rust app, so a failed build says to
+	// save again, not to run bothy start.
+	watching bool
+	// noSandbox is --no-sandbox: this command runs cargo and a Rust app's
+	// program without the macOS sandbox.
+	noSandbox bool
 	// bind is what start or rebuild set BOTHY_BIND to; "" for other commands.
 	bind string
 	// port is what start or rebuild set SERVER_PORT to for a Laravel for Rust
@@ -135,7 +146,7 @@ func init() {
 		{"logs", "[args]", "show the stack's logs (docker compose logs), e.g. bothy logs -f appserver", true, cmdLogs},
 		{"rebuild", "[--lan]", "stop, rebuild with fresh base images, start (keeps the data)", true, cmdRebuild},
 		{"destroy", "", "stop and delete the app's volumes, including the database (asks first)", true, cmdDestroy},
-		{"artisan", "<args>", "run php artisan in the app container", true, cmdArtisan},
+		{"artisan", "<args>", "run php artisan in the app container (a Rust app: one of the app's own commands)", true, cmdArtisan},
 		{"tinker", "", "open tinker", true, cmdTinker},
 		{"composer", "<args>", "run composer in the app container", true, cmdComposer},
 		{"cargo", "<args>", "run cargo on this machine in a macOS sandbox (Laravel for Rust apps)", false, cmdCargo},
@@ -145,8 +156,8 @@ func init() {
 		{"lint", "[args]", "run pint in the app container (fixes files; --test only checks)", true, cmdLint},
 		{"pint", "[args]", "same as lint", true, cmdLint},
 		{"ci", "", "run the team's usual CI checks: env keys, stray dd/dump, composer audit, pint, tests on MariaDB", true, cmdCi},
-		{"mfs", "[args]", "wipe the database: migrate:fresh, seeding with TestDataSeeder (or --seeder=X)", true, cmdMfs},
-		{"horizon", "", "run horizon in the foreground (ctrl-c to stop)", true, cmdHorizon},
+		{"mfs", "[args]", "wipe the database: migrate:fresh, seeding with TestDataSeeder (or --seeder=X; a Rust app: test_data)", true, cmdMfs},
+		{"horizon", "", "run horizon in the foreground (ctrl-c to stop); in a Rust app, its queue worker", true, cmdHorizon},
 		{"assets", "", "npm run build on this machine, once", true, cmdAssets},
 		{"watch", "[--every N]", "npm run build on this machine, again whenever resources/ changes", true, cmdWatch},
 		{"cshare", "[email...]", "put the app on a public Cloudflare address until ctrl-c (emails limit who can open it)", true, cmdCshare},
@@ -204,6 +215,7 @@ func Main(args []string, skills fs.FS) int {
 		CargoPath:   findCargo(),
 		SandboxExec: findSandboxExec(),
 		Host:        runHost(dir),
+		Quiet:       runQuiet(dir),
 		XcodeDir:    findXcodeDir,
 		PortFree:    portFree,
 		RouteStatus: routeStatus,
@@ -219,6 +231,7 @@ func (a *App) Main(args []string) int {
 	fs := flag.NewFlagSet("bothy", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	dryRun := fs.Bool("dry-run", false, "print the docker commands instead of running them")
+	noSandbox := fs.Bool("no-sandbox", false, "run cargo and a Rust app's program without the macOS sandbox, for this command")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			a.printHelp()
@@ -226,6 +239,16 @@ func (a *App) Main(args []string) int {
 		}
 		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
 		return exitUsage
+	}
+	// The way out when a new Laravel for Rust needs something the rules don't
+	// allow yet. It is for a developer who has seen what failed, so it needs
+	// a terminal: an agent would reach for it at the first refusal.
+	if *noSandbox {
+		if !a.Interactive {
+			fmt.Fprintln(a.Stderr, "bothy: --no-sandbox needs a terminal: it is for a developer to use by hand, one command at a time")
+			return 1
+		}
+		a.noSandbox = true
 	}
 	if *dryRun {
 		a.dryRun = true
@@ -283,7 +306,7 @@ func (a *App) usageError(format string, args ...any) int {
 
 func (a *App) printHelp() {
 	fmt.Fprintf(a.Stdout, "bothy runs docker compose for the app in the current folder (it needs %s there).\n\n", ComposeFile)
-	fmt.Fprintln(a.Stdout, "Usage: bothy [--dry-run] <command> [args]")
+	fmt.Fprintln(a.Stdout, "Usage: bothy [--dry-run] [--no-sandbox] <command> [args]")
 	fmt.Fprintln(a.Stdout)
 	width := 0
 	for _, c := range commands {
@@ -294,6 +317,7 @@ func (a *App) printHelp() {
 	}
 	fmt.Fprintln(a.Stdout)
 	fmt.Fprintln(a.Stdout, "--dry-run prints the docker commands instead of running them.")
+	fmt.Fprintln(a.Stdout, "--no-sandbox runs cargo and a Rust app's program without the macOS sandbox, for this command. It needs a terminal.")
 }
 
 func cmdHelp(a *App, _ []string) int {

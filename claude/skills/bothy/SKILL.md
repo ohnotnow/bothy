@@ -53,7 +53,10 @@ running it.
   with bare `cargo` instead. Fix what clippy reports by editing the code.
   If a command fails with "Operation not permitted", "too many open files"
   or a missing file that does exist, the sandbox may have blocked it: tell
-  the developer what failed rather than working round it.
+  the developer what failed rather than working round it. `bothy
+  --no-sandbox` is the developer's way to run one command without the
+  sandbox. It refuses to run without a terminal: don't try it, and don't
+  look for a way round that.
 - Run bothy from the app's top folder. It refuses to run anywhere without a
   `compose.dev.yml` (`bothy cargo` without a `Cargo.toml`), and does not
   search parent folders.
@@ -68,11 +71,11 @@ running it.
 
 | Command | Runs in the stack |
 | --- | --- |
-| `bothy artisan <args>` | `php artisan <args>` in `appserver` |
+| `bothy artisan <args>` | `php artisan <args>` in `appserver` (in a Rust app, one of the app's own commands: see below) |
 | `bothy composer <args>` | `composer <args>` in `appserver` |
 | `bothy cargo <args>` | `cargo <args>` on the Mac in a sandbox, for a Laravel for Rust app: `build`, `check`, `clippy`, `fmt`, `add`, `update` and the like |
-| `bothy test [args]` | `php artisan test [args]` |
-| `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]` |
+| `bothy test [args]` | `php artisan test [args]` (in a Rust app, `cargo test [args]`) |
+| `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]` (in a Rust app, `cargo test <filter> [args]`) |
 | `bothy pest [args]` | `vendor/bin/pest [args]`, for Pest's own flags; `bothy pest --help` lists them |
 | `bothy lint [args]` (or `pint`) | `vendor/bin/pint [args]`, which rewrites files to fix their style; `--test` only checks, `--dirty` only touches files with uncommitted changes |
 | `bothy ci` | the team's usual CI checks (below) |
@@ -154,12 +157,32 @@ anything is listening there, and the app's output is in
 
 - After changing the app's Rust code, nothing changes in the running app
   until it is rebuilt. Check your work with `bothy cargo check` or `bothy
-  cargo clippy`. Running the new code means `bothy start` again, which is
-  the developer's call like any other start.
-- bothy can't run the app's tests or its console commands yet. `bothy
-  artisan`, `test`, `mfs`, `composer`, `shell` and `tinker` would try to run
-  PHP in the signpost and fail. Tell the developer; don't run `cargo run` or
-  `cargo test` yourself.
+  cargo clippy`. If the developer has `bothy watch` running, it rebuilds
+  and restarts the app when you save. Otherwise running the new code means
+  `bothy start` again, which is the developer's call like any other start.
+- `bothy artisan <command>` runs one of the app's own console commands:
+  `migrate`, `migrate:status`, `route:list` and so on (`bothy artisan list`
+  shows them). They are part of the app's program, so bothy builds the app
+  first and the command runs your latest code. It needs the stack up, and
+  it does not change the running app: that still takes `bothy start`.
+- The command runs in the app's sandbox, which can write only to
+  `storage/` and `database/`, so `bothy artisan make:migration <name>`
+  works. Laravel for Rust has few `make:` commands so far: for one it
+  lacks, bothy says "make:model is not supported by Laravel for Rust (yet)",
+  and you write the file yourself.
+- If bothy says the app was rebuilt but the running copy is still the old
+  build, tell the developer: `bothy watch` swaps it if they have one
+  running, and otherwise it takes `bothy start`.
+- `bothy mfs` works too, seeding with the app's `test_data` seeder (the
+  Rust form of `TestDataSeeder`); `--seeder=name` picks another. It wipes
+  the database, so the rule above about not wiping it on a whim applies.
+- `bothy test [args]` runs the app's tests with `cargo test`, and `bothy
+  testf <filter>` only the tests whose names contain the filter. They run
+  in the sandbox against a database of bothy's own (`bothy_ci`), so the
+  developer's data is never touched, and they need the stack up. Don't run
+  `cargo test` or `cargo run` yourself.
+- `bothy composer`, `shell`, `tinker`, `pest`, `lint` and `ci` are for PHP
+  apps: in a Rust app they would try to run PHP in the signpost and fail.
 - `bothy mysql`, `db-import` and `db-export` work as for a PHP app.
 - To set a Rust app up for bothy, start from `reference/rust/compose.dev.yml`
   beside this file and replace `{{app}}` with the folder's name. Leave any

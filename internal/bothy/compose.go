@@ -11,7 +11,10 @@ import (
 
 const (
 	appService = "appserver"
+	// the team's seeder for development data. A Rust app's seeder is a
+	// function, named as one.
 	seeder     = "TestDataSeeder"
+	rustSeeder = "test_data"
 )
 
 // compose prefixes args with the dev compose file.
@@ -174,6 +177,9 @@ func cmdDestroy(a *App, args []string) int {
 }
 
 func cmdArtisan(a *App, args []string) int {
+	if a.isRustApp() {
+		return a.rustArtisan(args)
+	}
 	return a.Run(a.artisan(args...))
 }
 
@@ -198,6 +204,9 @@ func (a *App) refuseCachedConfig() int {
 }
 
 func cmdTest(a *App, args []string) int {
+	if a.isRustApp() {
+		return a.rustTest(args)
+	}
 	if code := a.refuseCachedConfig(); code != 0 {
 		return code
 	}
@@ -207,6 +216,10 @@ func cmdTest(a *App, args []string) int {
 func cmdTestf(a *App, args []string) int {
 	if len(args) == 0 {
 		return a.usageError("testf needs a filter, e.g. bothy testf UserTest")
+	}
+	if a.isRustApp() {
+		// cargo test takes the filter as its first argument
+		return a.rustTest(args)
 	}
 	if code := a.refuseCachedConfig(); code != 0 {
 		return code
@@ -244,14 +257,19 @@ func cmdLint(a *App, args []string) int {
 	return a.Run(a.inApp(append([]string{"php", "vendor/bin/pint"}, args...)...))
 }
 
-// cmdMfs runs migrate:fresh and seeds with TestDataSeeder. Its arguments go
-// to migrate:fresh, so `bothy mfs --seeder=OtherSeeder` seeds with another.
+// cmdMfs runs migrate:fresh and seeds with TestDataSeeder (test_data in a
+// Rust app). Its arguments go to migrate:fresh, so
+// `bothy mfs --seeder=OtherSeeder` seeds with another.
 func cmdMfs(a *App, args []string) int {
 	x := []string{"migrate:fresh", "--seed"}
 	if !hasSeeder(args) {
-		x = append(x, "--seeder="+seeder)
+		name := seeder
+		if a.isRustApp() {
+			name = rustSeeder
+		}
+		x = append(x, "--seeder="+name)
 	}
-	return a.Run(a.artisan(append(x, args...)...))
+	return cmdArtisan(a, append(x, args...))
 }
 
 // hasSeeder reports whether args choose a seeder, as --seeder=X or --seeder X.
@@ -264,7 +282,12 @@ func hasSeeder(args []string) bool {
 	return false
 }
 
+// cmdHorizon runs the queue worker in the foreground: Horizon, or in a Rust
+// app the app's own queue:work.
 func cmdHorizon(a *App, args []string) int {
+	if a.isRustApp() {
+		return a.rustArtisan(append([]string{"queue:work"}, args...))
+	}
 	return a.Run(a.artisan(append([]string{"horizon"}, args...)...))
 }
 

@@ -81,18 +81,17 @@ func (a *App) dryRunApp(code int) int {
 // listening.
 func (a *App) runApp() int {
 	fmt.Fprintln(a.Stdout, "\nBuilding the app (cargo build, in bothy's sandbox)")
-	steps := []cargoStep{{depsRules, []string{"fetch"}}, {buildRules, []string{"build"}}}
-	if code := a.runCargo(steps); code != 0 {
-		fmt.Fprintln(a.Stderr, "bothy: the app didn't build, so it isn't running. Its database is up. Fix the error and run bothy start again.")
+	binary, code := a.buildApp()
+	if code != 0 {
+		state, next := "so it isn't running. Its database is up", "run bothy start again"
+		if program, err := appProgram(a.Dir); err == nil && a.Pgrep != nil && len(a.Pgrep(program)) > 0 {
+			state = "so the copy that is running is still the old build"
+		}
+		if a.watching {
+			next = "save it: bothy watch will build again"
+		}
+		fmt.Fprintf(a.Stderr, "bothy: the app didn't build, %s. Fix the error and %s.\n", state, next)
 		return code
-	}
-	binary, err := appProgram(a.Dir)
-	if err == nil && !fileExists(binary) {
-		err = fmt.Errorf("cargo build made no program at %s", binary)
-	}
-	if err != nil {
-		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
-		return 1
 	}
 	if code := a.stopProgram(binary); code != 0 {
 		return code
@@ -105,31 +104,17 @@ func (a *App) runApp() int {
 		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
 		return 1
 	}
-	params, _, err := a.sandboxParams(tmp)
-	if err != nil {
-		fmt.Fprintf(a.Stderr, "bothy: setting up the sandbox: %v\n", err)
-		return 1
+	dbURL, where := a.databaseURL()
+	env, argv, code := a.sandboxedApp(sandboxRun, binary, tmp, dbURL)
+	if code != 0 {
+		return code
 	}
-	// the same short list of variables cargo gets, so keys in the developer's
-	// shell don't reach the app: its settings belong in .env
-	env := append(cargoEnv(os.Environ()), "TMPDIR="+tmp+"/", fmt.Sprintf("%s=%d", portEnv, a.port), "SERVER_HOST="+loopback)
-	if dbURL, where := a.databaseURL(); dbURL != "" {
-		env = append(env, "DATABASE_URL="+dbURL)
+	env = append(env, fmt.Sprintf("%s=%d", portEnv, a.port), "SERVER_HOST="+loopback)
+	if dbURL != "" {
 		fmt.Fprintf(a.Stdout, "The app's database is %s (bothy sets DATABASE_URL, whatever .env says)\n", where)
 	}
-	name, args := binary, []string(nil)
-	switch {
-	case a.GOOS != "darwin":
-		fmt.Fprintln(a.Stderr, "bothy: the sandbox is macOS only, so the app runs unsandboxed here")
-	case a.SandboxExec == "":
-		fmt.Fprintln(a.Stderr, "bothy: /usr/bin/sandbox-exec is missing, so bothy won't run the app without its sandbox")
-		return 1
-	default:
-		name = a.SandboxExec
-		args = append(append([]string{"-p", sandboxBase + sandboxRun}, params...), binary)
-	}
 	logPath := filepath.Join(dir, "app.log")
-	running, err := a.Launch(env, logPath, name, args...)
+	running, err := a.Launch(env, logPath, argv[0], argv[1:]...)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "bothy: starting the app: %v\n", err)
 		return 1
@@ -140,7 +125,11 @@ func (a *App) runApp() int {
 			return 1
 		}
 		if a.PortFree != nil && !a.PortFree(a.port) {
-			fmt.Fprintf(a.Stdout, "The app is running. Its output is in %s\n", logPath)
+			sandbox := ""
+			if a.noSandbox {
+				sandbox = ", with no sandbox until the next bothy start or stop"
+			}
+			fmt.Fprintf(a.Stdout, "The app is running%s. Its output is in %s\n", sandbox, logPath)
 			return 0
 		}
 		a.sleep(appWait)
@@ -149,25 +138,195 @@ func (a *App) runApp() int {
 	return 1
 }
 
+// buildApp builds the Rust app with cargo, under the same rules as bothy
+// cargo build, and returns the program cargo made. When nothing has changed
+// since the last build it takes a moment.
+func (a *App) buildApp() (binary string, code int) {
+	steps := []cargoStep{{rules: depsRules, args: []string{"fetch"}}, {rules: buildRules, args: []string{"build"}}}
+	if code := a.runCargo(steps); code != 0 {
+		return "", code
+	}
+	binary, err := appProgram(a.Dir)
+	if err == nil && !fileExists(binary) {
+		err = fmt.Errorf("cargo build made no program at %s", binary)
+	}
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
+		return "", 1
+	}
+	return binary, 0
+}
+
+// sandboxedApp returns the environment and the command line that run the
+// app's program: on a Mac under base.sb and rules, with tmp as its temp
+// folder and dbURL, unless it is "", as its DATABASE_URL. The caller adds
+// the program's arguments. The environment is the short list of variables
+// cargo gets, so keys in the developer's shell don't reach the app: its
+// settings belong in .env.
+func (a *App) sandboxedApp(rules, binary, tmp, dbURL string) (env, argv []string, code int) {
+	params, _, err := a.sandboxParams(tmp)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "bothy: setting up the sandbox: %v\n", err)
+		return nil, nil, 1
+	}
+	env = append(cargoEnv(os.Environ()), "TMPDIR="+tmp+"/")
+	if dbURL != "" {
+		env = append(env, "DATABASE_URL="+dbURL)
+	}
+	argv = []string{binary}
+	switch {
+	case a.GOOS != "darwin":
+		fmt.Fprintln(a.Stderr, "bothy: the sandbox is macOS only, so the app runs unsandboxed here")
+	case a.noSandbox:
+		fmt.Fprintln(a.Stderr, "bothy: --no-sandbox: the app's program runs without bothy's sandbox")
+	case a.SandboxExec == "":
+		fmt.Fprintln(a.Stderr, "bothy: /usr/bin/sandbox-exec is missing, so bothy won't run the app without its sandbox")
+		return nil, nil, 1
+	default:
+		argv = append(append([]string{a.SandboxExec, "-p", sandboxBase + rules}, params...), binary)
+	}
+	return env, argv, 0
+}
+
+// rustArtisan runs one of a Rust app's console commands (migrate,
+// route:list, queue:work ...). They are part of the app's own program, so
+// there is no separate artisan. It builds first, so the command runs the
+// code as it is now, then runs the program in the foreground with the same
+// database as the app start runs, under that app's rules plus
+// sandbox/artisan.sb.
+func (a *App) rustArtisan(args []string) int {
+	binary, err := appProgram(a.Dir)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
+		return 1
+	}
+	if a.dryRun {
+		fmt.Fprintf(a.Stdout, "# on this machine, in bothy's sandbox: cargo fetch, cargo build, then the app's own program\n%s\n", shellJoin(append([]string{binary}, args...)))
+		return 0
+	}
+	dbURL, _ := a.databaseURL()
+	if dbURL == "" {
+		fmt.Fprintln(a.Stderr, "bothy: the app's database isn't running. Run bothy start first.")
+		return 1
+	}
+	built := modTime(binary)
+	if _, code := a.buildApp(); code != 0 {
+		return code
+	}
+	if !modTime(binary).Equal(built) && a.Pgrep != nil && len(a.Pgrep(binary)) > 0 {
+		fmt.Fprintln(a.Stderr, "bothy: the app was rebuilt, but the copy that is running is still the old build. bothy watch swaps it if you have one running; if not, run bothy start.")
+	}
+	tmp, err := os.MkdirTemp("", "bothy-app-")
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(tmp)
+	env, argv, code := a.sandboxedApp(sandboxRun+sandboxArtisan, binary, realPath(tmp), dbURL)
+	if code != 0 {
+		return code
+	}
+	// Developers from PHP type make:model and friends from habit. Ask the
+	// program whether it has the command (its --help does nothing else), and
+	// say so plainly if not. 2 is the program's exit code for a command it
+	// doesn't know; anything else is left for the real run to show.
+	if len(args) > 0 && strings.HasPrefix(args[0], "make:") && a.Quiet != nil {
+		if a.Quiet(env, argv[0], slices.Concat(argv[1:], []string{args[0], "--help"})...) == 2 {
+			fmt.Fprintf(a.Stderr, "bothy: %s is not supported by Laravel for Rust (yet)\n", args[0])
+			return 1
+		}
+	}
+	code = a.Host(env, argv[0], slices.Concat(argv[1:], args)...)
+	if code != 0 && a.GOOS == "darwin" && !a.noSandbox {
+		fmt.Fprintln(a.Stderr, "bothy: that ran in the app's sandbox (it can write only to storage/ and database/, and reach only this Mac). If it failed on a file or the network, the sandbox may be why, even if the message says otherwise.")
+	}
+	return code
+}
+
+// modTime is when the file at path last changed: the zero time if it isn't
+// there.
+func modTime(path string) time.Time {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
 // databaseURL is the address of the app's database as the app, out on the
 // Mac, reaches it: the database container's own login and the port Docker
 // published for it. where is the same for a person to read. Both are ""
 // when the stack has no database with a published port.
 func (a *App) databaseURL() (dbURL, where string) {
-	ps, _, ok := a.composePs()
-	i := slices.IndexFunc(ps, func(p published) bool { return p.Service == dbService && p.Target == 3306 })
-	if !ok || i < 0 {
+	host := a.databaseHost()
+	if host == "" {
 		return "", ""
 	}
 	db, user, password, ok := a.dbLogin()
 	if !ok {
 		return "", ""
 	}
-	u := url.URL{Scheme: "mariadb", User: url.User(user), Host: net.JoinHostPort(loopback, strconv.Itoa(ps[i].Port)), Path: "/" + db}
+	return mariadbURL(user, password, host, db), fmt.Sprintf("%s on %s", db, host)
+}
+
+// databaseHost is where the app's database listens, seen from the Mac:
+// 127.0.0.1 and the port Docker published for it. "" when it isn't running.
+func (a *App) databaseHost() string {
+	ps, _, ok := a.composePs()
+	i := slices.IndexFunc(ps, func(p published) bool { return p.Service == dbService && p.Target == 3306 })
+	if !ok || i < 0 {
+		return ""
+	}
+	return net.JoinHostPort(loopback, strconv.Itoa(ps[i].Port))
+}
+
+// mariadbURL is a DATABASE_URL for laravel-rust, with the login escaped.
+func mariadbURL(user, password, host, db string) string {
+	u := url.URL{Scheme: "mariadb", User: url.User(user), Host: host, Path: "/" + db}
 	if password != "" {
 		u.User = url.UserPassword(user, password)
 	}
-	return u.String(), fmt.Sprintf("%s on %s", db, u.Host)
+	return u.String()
+}
+
+// rustTest runs a Rust app's tests: cargo test, with args after it. They get
+// a database of bothy's own, bothy_ci, the one bothy ci uses for a PHP app,
+// through a login that can reach nothing else, so no test can touch the
+// developer's data. laravel-rust runs each test in a numbered copy of the
+// database it is pointed at (bothy_ci_1 ...), which that login may create.
+// The test programs are built first, under the build rules; only running
+// them gets .env and the network.
+func (a *App) rustTest(args []string) int {
+	build := append([]string{"test", "--no-run"}, args...)
+	run := append([]string{"test"}, args...)
+	if a.dryRun {
+		fmt.Fprintf(a.Stdout, "# on this machine, in bothy's sandbox, against the %s database (yours isn't touched)\n%s\n%s\n", ciDatabase,
+			shellJoin(append([]string{"cargo"}, build...)), shellJoin(append([]string{"cargo"}, run...)))
+		return 0
+	}
+	host := a.databaseHost()
+	if host == "" {
+		fmt.Fprintln(a.Stderr, "bothy: the app's database isn't running. Run bothy start first.")
+		return 1
+	}
+	if code := a.Pipe(a.inDatabase(ciSetup, true), strings.NewReader(ciSetupSQL), a.Stdout); code != 0 {
+		fmt.Fprintf(a.Stderr, "bothy: couldn't make the %s test database\n", ciDatabase)
+		return code
+	}
+	// laravel-rust marks the copies in use with lock files in the temp
+	// folder, so every test run of this app shares one, under target/
+	tmp := filepath.Join(realPath(a.Dir), "target", appDir, "test-tmp")
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		fmt.Fprintf(a.Stderr, "bothy: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(a.Stdout, "The tests use the %s database on %s (yours isn't touched)\n", ciDatabase, host)
+	env := []string{"DATABASE_URL=" + mariadbURL(ciDatabase, ciDatabase, host, ciDatabase), "TMPDIR=" + tmp + "/"}
+	return a.runCargo([]cargoStep{
+		{rules: depsRules, args: []string{"fetch"}},
+		{rules: buildRules, args: build},
+		{rules: testRules, args: run, env: env},
+	})
 }
 
 // stopAppIn stops the Rust app in dir if dir holds one and it is running.

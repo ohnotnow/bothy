@@ -66,3 +66,11 @@
 ; allowed there.
 (allow file-read* file-write*
   (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]+-[0-9a-f]+\.(s|o)$"))
+
+; And again when a link command is too long for one command line, as a test
+; program's is with a few hundred crates: clang writes the arguments to a
+; "response file" there (named like response-1a2b3c.txt) and hands the
+; linker that. Without this, cargo test fails to link with "unable to make
+; temporary file".
+(allow file-read* file-write*
+  (regex #"^/private/var/folders/[^/]+/[^/]+/T/response-[0-9a-f]+\.txt$"))

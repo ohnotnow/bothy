@@ -342,6 +342,13 @@ func sandboxArgs(rules, project, xcode string) []string {
 		"-D", "TMP=" + project + "/tmp", "-D", "TARGET=" + project + "/target", "-D", "XCODE=" + xcode}
 }
 
+// canOpen reports whether sh, under base.sb and rules, can open the file name
+// in project for reading ("<") or appending (">>"). sh does nothing else.
+func canOpen(sandboxExec, rules, project, redirect, name string) bool {
+	args := append(sandboxArgs(sandboxBase+rules, project, "/usr"), "/bin/sh", "-c", ": "+redirect+` "$0"`, filepath.Join(project, name))
+	return exec.Command(sandboxExec, args...).Run() == nil
+}
+
 // TestSandboxHidesEnvFiles runs the real rules through sandbox-exec: nothing
 // cargo runs may open .env or its relatives, .env.example stays readable,
 // and cargo fmt can't write to them either.
@@ -356,10 +363,8 @@ func TestSandboxHidesEnvFiles(t *testing.T) {
 	for _, name := range append(slices.Clone(secrets), plain...) {
 		writeFile(t, filepath.Join(project, name), "x\n")
 	}
-	// sh opens the file for reading (<) or appending (>>) and does nothing else
 	can := func(rules, redirect, name string) bool {
-		args := append(sandboxArgs(sandboxBase+rules, project, "/usr"), "/bin/sh", "-c", ": "+redirect+` "$0"`, filepath.Join(project, name))
-		return exec.Command(sandboxExec, args...).Run() == nil
+		return canOpen(sandboxExec, rules, project, redirect, name)
 	}
 	for rulesName, rules := range map[string]string{"build": sandboxBuild, "deps": sandboxDeps, "fmt": sandboxFmt} {
 		for _, name := range secrets {
@@ -433,8 +438,7 @@ func TestSandboxRunRulesAreForTheAppOnly(t *testing.T) {
 		writeFile(t, filepath.Join(project, name), "x\n")
 	}
 	can := func(redirect, name string) bool {
-		args := append(sandboxArgs(sandboxBase+sandboxRun, project, "/usr"), "/bin/sh", "-c", ": "+redirect+` "$0"`, filepath.Join(project, name))
-		return exec.Command(sandboxExec, args...).Run() == nil
+		return canOpen(sandboxExec, sandboxRun, project, redirect, name)
 	}
 	for name, want := range map[string]bool{".env": true, ".env.testing": false, "Cargo.toml": true} {
 		if can("<", name) != want {
@@ -443,6 +447,123 @@ func TestSandboxRunRulesAreForTheAppOnly(t *testing.T) {
 	}
 	for name, want := range map[string]bool{"storage/log": true, ".env": false, "Cargo.toml": false} {
 		if can(">>", name) != want {
+			t.Errorf("writing %s: allowed %v, want %v", name, !want, want)
+		}
+	}
+}
+
+// A console command run by bothy artisan may also write under database/,
+// where make:migration puts a new migration. The running app may not, and
+// neither may write the app's code.
+func TestSandboxArtisanRulesAddDatabaseOnly(t *testing.T) {
+	sandboxExec := needsSandboxExec(t)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", "Cargo.toml", "src/main.rs", "database/migrations/old.rs", "storage/log"} {
+		writeFile(t, filepath.Join(project, name), "x\n")
+	}
+	writes := map[string]bool{
+		"database/migrations/old.rs": true, "database/migrations/new.rs": true, "storage/log": true,
+		"src/main.rs": false, "Cargo.toml": false, ".env": false,
+	}
+	for name, want := range writes {
+		if canOpen(sandboxExec, sandboxRun+sandboxArtisan, project, ">>", name) != want {
+			t.Errorf("artisan rules, writing %s: allowed %v, want %v", name, !want, want)
+		}
+	}
+	if canOpen(sandboxExec, sandboxRun, project, ">>", "database/migrations/old.rs") {
+		t.Error("the running app can write under database/")
+	}
+}
+
+// --no-sandbox is the way out when the rules lag behind Laravel for Rust:
+// cargo runs itself, and everything else about the run stays the same.
+func TestNoSandboxRunsCargoItselfWithTheSameSetup(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "t")
+	a, calls := cargoApp(t)
+	a.SandboxExec = "" // it has to work on a Mac whose sandbox-exec has gone
+	if code := a.Main(words("--no-sandbox cargo build")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("calls: %v", *calls)
+	}
+	for i, want := range []string{"fetch", "build"} {
+		c := (*calls)[i]
+		if c.name != "/opt/homebrew/bin/cargo" || !slices.Equal(c.args, []string{want}) {
+			t.Errorf("ran %s %q, want cargo %s", c.name, c.args, want)
+		}
+		if _, ok := envValue(c.env, "GITHUB_TOKEN"); ok {
+			t.Error("cargo was given GITHUB_TOKEN")
+		}
+		if v, _ := envValue(c.env, "CARGO_TARGET_DIR"); v == "" {
+			t.Error("no CARGO_TARGET_DIR")
+		}
+	}
+	if _, ok := envValue((*calls)[1].env, "CARGO_NET_OFFLINE"); !ok {
+		t.Error("the build wasn't told to stay offline")
+	}
+	if !strings.Contains(errText(a), "--no-sandbox: cargo runs without bothy's sandbox") {
+		t.Errorf("stderr %q", errText(a))
+	}
+}
+
+// An agent would reach for --no-sandbox at the first refusal, so it is only
+// for a developer at a terminal.
+func TestNoSandboxNeedsATerminal(t *testing.T) {
+	a, calls := cargoApp(t)
+	a.Interactive = false
+	if code := a.Main(words("--no-sandbox cargo build")); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("cargo ran: %v", *calls)
+	}
+	if !strings.Contains(errText(a), "needs a terminal") {
+		t.Errorf("stderr %q", errText(a))
+	}
+}
+
+func TestNoSandboxStillRefusesCargoRun(t *testing.T) {
+	a, calls := cargoApp(t)
+	if code := a.Main(words("--no-sandbox cargo run")); code != 1 || len(*calls) != 0 {
+		t.Errorf("exit %d, calls %v", code, *calls)
+	}
+}
+
+// A failure in the sandbox says the sandbox may be why; a failure without it
+// has nothing to say about the sandbox.
+func TestCargoFailureMentionsTheSandboxOnlyWhenItRanInOne(t *testing.T) {
+	a, _ := cargoApp(t, 0, 101)
+	if code := a.Main(words("cargo build")); code != 101 || !strings.Contains(errText(a), "may be why") {
+		t.Errorf("sandboxed: exit %d, stderr %q", code, errText(a))
+	}
+	a, _ = cargoApp(t, 0, 101)
+	if code := a.Main(words("--no-sandbox cargo build")); code != 101 || strings.Contains(errText(a), "may be why") {
+		t.Errorf("unsandboxed: exit %d, stderr %q", code, errText(a))
+	}
+}
+
+// A test may read .env.testing, which laravel-rust uses in place of .env,
+// and cargo test may write what it builds; the app's code stays read-only.
+func TestSandboxTestRulesAddEnvTesting(t *testing.T) {
+	sandboxExec := needsSandboxExec(t)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", ".env.testing", ".env.local", "src/main.rs", "target/x", "storage/log"} {
+		writeFile(t, filepath.Join(project, name), "x\n")
+	}
+	for name, want := range map[string]bool{".env": true, ".env.testing": true, ".env.local": false} {
+		if canOpen(sandboxExec, testRules.profile, project, "<", name) != want {
+			t.Errorf("reading %s: allowed %v, want %v", name, !want, want)
+		}
+	}
+	for name, want := range map[string]bool{"target/x": true, "storage/log": true, "src/main.rs": false, ".env.testing": false} {
+		if canOpen(sandboxExec, testRules.profile, project, ">>", name) != want {
 			t.Errorf("writing %s: allowed %v, want %v", name, !want, want)
 		}
 	}

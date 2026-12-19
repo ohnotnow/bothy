@@ -1,0 +1,4 @@
+; Running the app's tests: cargo test, after the test programs have been
+; built under build.sb. On top of build.sb and run.sb, a test may read
+; .env.testing, which laravel-rust uses in place of .env when it is there.
+(allow file-read* (literal (string-append (param "PROJECT") "/.env.testing")))

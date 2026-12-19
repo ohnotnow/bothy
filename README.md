@@ -157,19 +157,19 @@ bothy only runs in a folder with a `compose.dev.yml` (`bothy cargo` needs a `Car
 | `bothy destroy` | `down -v --remove-orphans`, deleting the app's volumes including the database; asks first |
 | `bothy info` | the app's address and the ports Docker gave its services |
 | `bothy logs [args]` | `logs [args]`: what every service has logged so far, or e.g. `bothy logs -f appserver` to follow one service, `bothy logs --tail 50 database` for its last lines |
-| `bothy artisan <args>` | `php artisan <args>` in the `appserver` container |
+| `bothy artisan <args>` | `php artisan <args>` in the `appserver` container. In a Rust app, one of the app's own commands (see [Running a Rust app's commands](#running-a-rust-apps-commands)) |
 | `bothy tinker` | `php artisan tinker` |
 | `bothy composer <args>` | `composer <args>` in `appserver` |
 | `bothy cargo <args>` | `cargo <args>` on this machine, inside a macOS sandbox, for a Laravel for Rust app (see [Rust apps and bothy cargo](#rust-apps-and-bothy-cargo)) |
-| `bothy test [args]` | `php artisan test [args]` |
-| `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]` |
+| `bothy test [args]` | `php artisan test [args]`. In a Rust app, `cargo test [args]` against a database of bothy's own (see [Testing a Rust app](#testing-a-rust-app)) |
+| `bothy testf <filter> [args]` | `php artisan test --filter <filter> [args]`. In a Rust app, `cargo test <filter> [args]` |
 | `bothy pest [args]` | `vendor/bin/pest [args]`, so Pest's own flags and `bothy pest --help` work |
 | `bothy lint [args]` (or `pint`) | `vendor/bin/pint [args]`: fixes the code style; `--test` only checks, `--dirty` only looks at files with uncommitted changes. An app without Pint gets the command to add it |
 | `bothy ci` | the team's usual CI checks, before you push (see [Checking before you push](#checking-before-you-push)) |
-| `bothy mfs [args]` | wipes the database: `migrate:fresh --seed --seeder=TestDataSeeder [args]`; `--seeder=OtherSeeder` picks another seeder |
-| `bothy horizon` | Horizon in the foreground (ctrl-c to stop) |
+| `bothy mfs [args]` | wipes the database: `migrate:fresh --seed --seeder=TestDataSeeder [args]`; `--seeder=OtherSeeder` picks another seeder. In a Rust app the default is `test_data` |
+| `bothy horizon` | Horizon in the foreground (ctrl-c to stop). In a Rust app, the app's queue worker (`queue:work`) |
 | `bothy assets` | `npm run build` on this machine (not in a container), once; exits with npm's exit code |
-| `bothy watch [--every N]` | `npm run build` on this machine (not in a container), then again whenever a file under `resources/` changes; checks every second, or every N seconds (e.g. `0.5`); ctrl-c to stop |
+| `bothy watch [--every N]` | `npm run build` on this machine (not in a container), then again whenever a file under `resources/` changes; checks every second, or every N seconds (e.g. `0.5`); ctrl-c to stop. In a Rust app it also rebuilds and restarts the app when its code changes |
 | `bothy cshare [email...]` | `cloudflared tunnel --url ...` on this machine: puts the app on a public Cloudflare address until ctrl-c; emails limit who can open it (see [Sharing an app with someone else](#sharing-an-app-with-someone-else)) |
 | `bothy shell` (or `ssh`) | a bash shell in `appserver` |
 | `bothy mysql` (or `database`) | a MariaDB client on the app's database, as root |
@@ -207,7 +207,7 @@ The dependency commands download crates but run none of their code, which is why
 
 bothy also passes cargo only the environment variables it needs (`PATH`, `HOME`, locale, terminal, `CARGO_*` and `RUST*` settings), leaving out anything named like a token, secret, password or credential. API keys in your shell don't reach dependency code.
 
-It refuses `run`, `test` and `bench` (they run the app's code, which needs its `.env` and database: `bothy start` runs the app, and bothy can't run its tests yet), `fix` and `clippy --fix` (they compile and then rewrite your source), and commands that reach outside the app (`install`, `publish`, `login`, `new` ...).
+It refuses `run`, `test` and `bench` (they run the app's code, which needs its `.env` and database: `bothy start` runs the app, `bothy artisan` runs its commands and `bothy test` runs its tests), `fix` and `clippy --fix` (they compile and then rewrite your source), and commands that reach outside the app (`install`, `publish`, `login`, `new` ...).
 
 A sandbox refusal can look like something else: "Operation not permitted" on a path, "too many open files", or a missing executable. When cargo fails, bothy says which rules it ran under, as a reminder.
 
@@ -232,11 +232,60 @@ database  127.0.0.1:54187  (database laravel, user laravel, password laravel)
 
 The app runs in a sandbox of its own, narrower than a terminal's: it can read the app folder and its `.env`, write to `storage/`, and talk and listen on this Mac only, so it can reach its database but not the internet. It gets the same short list of environment variables as cargo, plus `SERVER_PORT`, `SERVER_HOST=127.0.0.1` and a `DATABASE_URL` built from the database container's own login and port. Everything else it needs belongs in `.env`. Closing the terminal doesn't stop it; `bothy stop` does, before it stops the database.
 
-Rust is compiled, so an edit to the app's code does nothing until it is rebuilt: run `bothy start` again, which builds first and then swaps the running app for the new one. (A PHP edit takes effect on the next request.)
+Rust is compiled, so an edit to the app's code does nothing until the app is rebuilt and restarted. (A PHP edit takes effect on the next request.) `bothy watch` does that for you. As well as rebuilding the assets when `resources/` changes, in a Rust app it runs `cargo build` and swaps the running app whenever something changes in `src/`, `database/`, `build.rs`, `Cargo.toml`, `Cargo.lock` or `.env`. It needs the stack up, so run `bothy start` first. The old copy serves until the new one has built, and carries on serving if the build fails: fix the error and save again. Without a watch running, a second `bothy start` does the same swap once.
 
 bothy keeps no note of the port or of the app: `bothy info` reads the port back from the signpost, and `bothy stop` finds the app by asking the Mac which processes are running that app's program. A second `bothy start` keeps the port; `bothy stop` then `bothy start` picks afresh.
 
-Not there yet for a Rust app: `artisan`, `test`, `mfs`, `horizon` and `shell`, the app's output in `bothy logs`, rebuilding on change in `bothy watch`, `cshare`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
+### Running a Rust app's commands
+
+A Laravel for Rust app has no separate `artisan`: `migrate`, `route:list`, `queue:work` and the rest are commands of the app's own program, the one cargo builds. `bothy artisan <command>` builds the app first (`cargo fetch` and `cargo build`, which take a moment when nothing has changed), so the command runs your code as it is now, then runs the program with that command in your terminal. `bothy artisan list` shows the commands the app has.
+
+```bash
+bothy artisan migrate
+bothy artisan migrate:status
+```
+
+The command runs in the same sandbox as the running app, with the same environment and `DATABASE_URL`, so it needs the database up: run `bothy start` first. Unlike the running app it can also write under `database/`, which is where `make:migration` puts a new migration. A command that writes anywhere else in the app fails with "Operation not permitted".
+
+Laravel for Rust has few `make:` commands so far. For one the app doesn't have, bothy says so plainly:
+
+```
+$ bothy artisan make:model TodoItem -mf
+bothy: make:model is not supported by Laravel for Rust (yet)
+```
+
+A build made by `bothy artisan` doesn't change the running app, which carries on with the program it started with until `bothy watch` or the next `bothy start` swaps it. When the build changed the program and the app is running, bothy says so.
+
+`bothy mfs` runs `migrate:fresh --seed --seeder=test_data`. A Rust app's seeders are functions, so the team's `TestDataSeeder` is a function called `test_data`; `bothy mfs --seeder=name` picks another.
+
+`bothy horizon` runs the app's queue worker the same way, as `bothy artisan queue:work`, in your terminal until ctrl-c. It isn't restarted when the code changes: stop it and run it again.
+
+### Testing a Rust app
+
+`bothy test` runs `cargo test`, and `bothy testf <filter>` runs only the tests whose names contain the filter. Anything after that goes to cargo, so `bothy test -- --nocapture` shows what the tests print.
+
+```
+$ bothy test
+The tests use the bothy_ci database on 127.0.0.1:54187 (yours isn't touched)
+```
+
+The tests never see your development database. bothy points them at a database of its own in the app's MariaDB, `bothy_ci`, through a login that can reach only databases whose names start `bothy_ci`. Laravel for Rust then runs each test in a numbered copy of the database it is given (`bothy_ci_1`, `bothy_ci_2` ...), one for each test running at once, and makes them as it needs them. The first run creates the database and the login; `bothy destroy` removes them with everything else. It needs the stack up.
+
+The test programs are built first, under the same rules as `bothy cargo build`. Running them then gets what the running app gets: `.env` (or `.env.testing` when the app has one), `storage/` and this Mac's network.
+
+Not there yet for a Rust app: `shell`, the app's output in `bothy logs`, `cshare`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
+
+### If the sandbox gets in the way
+
+Laravel for Rust changes quickly, and one day a new version may need something bothy's rules don't allow yet, such as a temp file somewhere new. Until a bothy release catches up, `--no-sandbox` runs one command without the sandbox:
+
+```bash
+bothy --no-sandbox artisan queue:work
+```
+
+It goes before the command, like `--dry-run`, and covers that command only: cargo, and the app's program when `start` or `artisan` runs it. bothy says so each time. An app started this way has no sandbox, so it can reach the internet, until the next `bothy start` or `bothy stop`. Everything else stays as it was: cargo and the app still get only the short list of environment variables, and the commands `bothy cargo` refuses stay refused.
+
+It needs a terminal, so an agent can't use it. It is for a developer who has seen what failed and chosen to run that one command without the rules. If you find you need it, the rules need a fix, so say so.
 
 ### Updating
 

@@ -1,0 +1,4 @@
+; One of the app's console commands, run in the foreground by bothy artisan,
+; on top of run.sb. It may also write under database/, where make:migration
+; puts a new migration and schema:dump a schema file. The running app may not.
+(allow file-write* (subpath (string-append (param "PROJECT") "/database")))

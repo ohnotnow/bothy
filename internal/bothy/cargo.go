@@ -24,6 +24,10 @@ var (
 	sandboxFmt string
 	//go:embed sandbox/run.sb
 	sandboxRun string
+	//go:embed sandbox/artisan.sb
+	sandboxArtisan string
+	//go:embed sandbox/test.sb
+	sandboxTest string
 )
 
 // cargoRules is one set of sandbox rules, and what it allows in a few words.
@@ -36,6 +40,9 @@ var (
 	buildRules = cargoRules{sandboxBuild, "no network, writes only target/"}
 	depsRules  = cargoRules{sandboxDeps, "network on, writes only Cargo.toml, Cargo.lock and cargo's downloads"}
 	fmtRules   = cargoRules{sandboxFmt, "no network, writes the app's files except .git and .env"}
+	// running the tests, once they are built: what the app itself may do,
+	// plus cargo's own output folder
+	testRules = cargoRules{sandboxBuild + sandboxRun + sandboxTest, "this Mac's network only, writes only target/ and storage/"}
 )
 
 // cargoDeps are the commands that change or download dependencies. They
@@ -46,10 +53,10 @@ var cargoDeps = map[string]bool{
 
 // cargoRefused are the commands bothy won't run, and why.
 var cargoRefused = map[string]string{
-	"run":       "runs the app, which needs its .env and database. bothy can't run a Rust app yet",
-	"r":         "runs the app, which needs its .env and database. bothy can't run a Rust app yet",
-	"test":      "runs the app's code, which needs its .env and database. bothy can't run a Rust app's tests yet",
-	"t":         "runs the app's code, which needs its .env and database. bothy can't run a Rust app's tests yet",
+	"run":       "runs the app, which needs its .env and database: bothy start runs it, and bothy artisan <command> runs one of its commands",
+	"r":         "runs the app, which needs its .env and database: bothy start runs it, and bothy artisan <command> runs one of its commands",
+	"test":      "runs the app's code, which needs its .env and a database: bothy test runs the tests",
+	"t":         "runs the app's code, which needs its .env and a database: bothy test runs the tests",
 	"bench":     "runs the app's code, which needs its .env and database. bothy can't run it yet",
 	"fix":       "compiles and then rewrites your source, which bothy's sandbox doesn't allow. Make the change by hand",
 	"install":   "installs a program for your whole machine, outside the app",
@@ -87,12 +94,12 @@ func cmdCargo(a *App, args []string) int {
 	var steps []cargoStep
 	switch {
 	case cargoDeps[sub]:
-		steps = []cargoStep{{depsRules, args}}
+		steps = []cargoStep{{rules: depsRules, args: args}}
 	case sub == "fmt":
-		steps = []cargoStep{{fmtRules, args}}
+		steps = []cargoStep{{rules: fmtRules, args: args}}
 	default:
 		// download anything missing first, so the build itself needs no network
-		steps = []cargoStep{{depsRules, []string{"fetch"}}, {buildRules, args}}
+		steps = []cargoStep{{rules: depsRules, args: []string{"fetch"}}, {rules: buildRules, args: args}}
 	}
 
 	if a.dryRun {
@@ -114,13 +121,15 @@ func (a *App) runCargo(steps []cargoStep) int {
 	if a.GOOS != "darwin" {
 		fmt.Fprintln(a.Stderr, "bothy: the sandbox is macOS only, so cargo runs unsandboxed here")
 		for _, s := range steps {
-			if code := a.Host(os.Environ(), a.CargoPath, s.args...); code != 0 {
+			if code := a.Host(setEnv(os.Environ(), s.env...), a.CargoPath, s.args...); code != 0 {
 				return code
 			}
 		}
 		return 0
 	}
-	if a.SandboxExec == "" {
+	if a.noSandbox {
+		fmt.Fprintln(a.Stderr, "bothy: --no-sandbox: cargo runs without bothy's sandbox for this command")
+	} else if a.SandboxExec == "" {
 		fmt.Fprintln(a.Stderr, "bothy: /usr/bin/sandbox-exec is missing, so bothy won't run cargo without its sandbox")
 		return 1
 	}
@@ -133,23 +142,28 @@ func (a *App) runCargo(steps []cargoStep) int {
 	defer cleanup()
 	for _, s := range steps {
 		if code := run(s); code != 0 {
-			fmt.Fprintf(a.Stderr, "bothy: cargo %s ran in bothy's sandbox (%s). If it failed on a file or the network, the sandbox may be why, even if the message says otherwise (for example \"Operation not permitted\" or \"too many open files\").\n", s.args[0], s.rules.allows)
+			if !a.noSandbox {
+				fmt.Fprintf(a.Stderr, "bothy: cargo %s ran in bothy's sandbox (%s). If it failed on a file or the network, the sandbox may be why, even if the message says otherwise (for example \"Operation not permitted\" or \"too many open files\").\n", s.args[0], s.rules.allows)
+			}
 			return code
 		}
 	}
 	return 0
 }
 
-// cargoStep is one cargo command and the rules it runs under.
+// cargoStep is one cargo command, the rules it runs under, and any variables
+// it needs beyond the ones every step gets.
 type cargoStep struct {
 	rules cargoRules
 	args  []string
+	env   []string
 }
 
 // sandboxedCargo prepares what every sandboxed step shares: real paths, a
 // fresh temp folder for this run only (so nothing can reach other files in
 // the system temp folder, such as db-import's backups) and the target
-// folder. It returns a function that runs one step, and a cleanup.
+// folder. It returns a function that runs one step, and a cleanup. With
+// --no-sandbox a step runs cargo itself, with all of that unchanged.
 func (a *App) sandboxedCargo() (func(cargoStep) int, func(), error) {
 	tmp, err := os.MkdirTemp("", "bothy-cargo-")
 	if err != nil {
@@ -168,6 +182,10 @@ func (a *App) sandboxedCargo() (func(cargoStep) int, func(), error) {
 		stepEnv := slices.Clone(env)
 		if s.rules != depsRules {
 			stepEnv = append(stepEnv, "CARGO_NET_OFFLINE=true")
+		}
+		stepEnv = setEnv(stepEnv, s.env...)
+		if a.noSandbox {
+			return a.Host(stepEnv, a.CargoPath, s.args...)
 		}
 		args := append([]string{"-p", sandboxBase + s.rules.profile}, params...)
 		args = append(args, a.CargoPath)
@@ -234,6 +252,18 @@ func cargoEnv(env []string) []string {
 	return out
 }
 
+// setEnv returns env with each of vars (NAME=value) added, in place of any
+// variable of the same name.
+func setEnv(env []string, vars ...string) []string {
+	out := slices.Clone(env)
+	for _, v := range vars {
+		name, _, _ := strings.Cut(v, "=")
+		out = slices.DeleteFunc(out, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+		out = append(out, v)
+	}
+	return out
+}
+
 func hasFlag(args []string, flag string) bool {
 	for _, s := range args {
 		if s == flag {
@@ -280,6 +310,17 @@ func runHost(dir string) func(env []string, name string, args ...string) int {
 		cmd.Env = env
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return runToEnd(filepath.Base(name), cmd)
+	}
+}
+
+// runQuiet runs a program on this machine in dir, with env as its whole
+// environment, discarding what it prints, and returns its exit code.
+func runQuiet(dir string) func(env []string, name string, args ...string) int {
+	return func(env []string, name string, args ...string) int {
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		return exitCode(filepath.Base(name), cmd.Run())
 	}
 }
 

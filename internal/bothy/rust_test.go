@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,13 +21,19 @@ func signpostPs(port string) []byte {
 // rustFakes records what a rustApp did on the Mac instead of doing it.
 type rustFakes struct {
 	cargo      [][]string // each cargo call's arguments, after cargo's path
+	cargoCalls []hostCall // the same calls whole, with their environment and rules
 	buildCode  int        // what cargo build exits with
 	launched   bool
 	launchEnv  []string
 	launchLog  string
-	launchArgs []string // the program started and its arguments
-	dies       bool     // the app exits as soon as it starts
-	pids       []int    // what pgrep finds, until terminated
+	launchArgs []string   // the program started and its arguments
+	ran        []hostCall // what ran in the foreground that wasn't cargo
+	runCode    int        // what that exits with
+	asked      []hostCall // what bothy ran quietly, to ask the app something
+	askCode    int        // what that exits with
+	fresh      bool       // cargo build finds nothing to do, and leaves the program alone
+	dies       bool       // the app exits as soon as it starts
+	pids       []int      // what pgrep finds, until terminated
 	terminated []int
 }
 
@@ -43,16 +50,29 @@ func rustApp(t *testing.T) (*App, *[][]string, *rustFakes) {
 	a.CargoPath = "/opt/homebrew/bin/cargo"
 	a.SandboxExec = "/usr/bin/sandbox-exec"
 	a.XcodeDir = func() string { return "/Applications/Xcode.app" }
-	a.Host = func(_ []string, _ string, args ...string) int {
-		cargo := args[slices.Index(args, a.CargoPath)+1:]
+	a.Host = func(env []string, name string, args ...string) int {
+		cargo := args // cargo itself, as --no-sandbox runs it
+		if name != a.CargoPath {
+			i := slices.Index(args, a.CargoPath)
+			if i < 0 {
+				f.ran = append(f.ran, hostCall{env, name, args})
+				return f.runCode
+			}
+			cargo = args[i+1:]
+		}
 		f.cargo = append(f.cargo, cargo)
+		f.cargoCalls = append(f.cargoCalls, hostCall{env, name, args})
 		if cargo[0] != "build" {
 			return 0
 		}
-		if f.buildCode == 0 {
+		if f.buildCode == 0 && !f.fresh {
 			writeFile(t, filepath.Join(a.Dir, "target", "debug", "app"), "program")
 		}
 		return f.buildCode
+	}
+	a.Quiet = func(env []string, name string, args ...string) int {
+		f.asked = append(f.asked, hostCall{env, name, args})
+		return f.askCode
 	}
 	a.Launch = func(env []string, logPath, name string, args ...string) (func() bool, error) {
 		f.launched, f.launchEnv, f.launchLog = true, env, logPath
@@ -69,6 +89,20 @@ func rustApp(t *testing.T) (*App, *[][]string, *rustFakes) {
 	a.PortFree = func(int) bool { return !f.launched }
 	a.Sleep = func(time.Duration) {}
 	return a, calls, f
+}
+
+// withDatabase gives a rustApp a running stack whose database is published
+// on port 52011, with the login app / "p@ss word".
+func withDatabase(a *App) {
+	a.Output = func(args []string) ([]byte, error) {
+		switch {
+		case slices.Contains(args, "ls"):
+			return []byte(proxyUp), nil
+		case slices.Contains(args, "exec"):
+			return []byte("laravel\napp\np@ss word\n"), nil
+		}
+		return signpostPs("8000"), nil
+	}
 }
 
 func errText(a *App) string { return a.Stderr.(interface{ String() string }).String() }
@@ -293,15 +327,7 @@ func TestRustStartBuildsThenRunsTheAppInItsSandbox(t *testing.T) {
 
 func TestRustStartGivesTheAppItsDatabase(t *testing.T) {
 	a, _, f := rustApp(t)
-	a.Output = func(args []string) ([]byte, error) {
-		switch {
-		case slices.Contains(args, "ls"):
-			return []byte(proxyUp), nil
-		case slices.Contains(args, "exec"):
-			return []byte("laravel\napp\np@ss word\n"), nil
-		}
-		return signpostPs("8000"), nil
-	}
+	withDatabase(a)
 	if code := a.Main(words("start")); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, errText(a))
 	}
@@ -398,5 +424,457 @@ func TestPhpStopDoesntLookForAnApp(t *testing.T) {
 	}
 	if code := a.Main(words("stop")); code != 0 {
 		t.Fatalf("exit %d", code)
+	}
+}
+
+// A Rust app's console commands are part of its own program, so artisan
+// builds it, to pick up any change to the code, and runs it.
+func TestRustArtisanBuildsThenRunsTheAppsProgram(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "t")
+	a, calls, f := rustApp(t)
+	withDatabase(a)
+	if code := a.Main(words("artisan migrate --force")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	if len(*calls) != 0 {
+		t.Errorf("docker ran: %q", *calls)
+	}
+	if len(f.cargo) != 2 || f.cargo[0][0] != "fetch" || f.cargo[1][0] != "build" {
+		t.Fatalf("cargo calls: %q", f.cargo)
+	}
+	if len(f.ran) != 1 {
+		t.Fatalf("ran %d programs, want 1", len(f.ran))
+	}
+	ran := f.ran[0]
+	project, _ := filepath.EvalSymlinks(a.Dir)
+	want := []string{filepath.Join(project, "target", "debug", "app"), "migrate", "--force"}
+	if ran.name != "/usr/bin/sandbox-exec" || profile(t, ran) != sandboxBase+sandboxRun+sandboxArtisan || !slices.Equal(ran.args[len(ran.args)-3:], want) {
+		t.Errorf("ran %s %q", ran.name, ran.args)
+	}
+	if got, _ := envValue(ran.env, "DATABASE_URL"); got != "mariadb://app:p%40ss%20word@127.0.0.1:52011/laravel" {
+		t.Errorf("DATABASE_URL=%q", got)
+	}
+	for _, name := range []string{"GITHUB_TOKEN", "SERVER_PORT"} {
+		if _, ok := envValue(ran.env, name); ok {
+			t.Errorf("the command was given %s", name)
+		}
+	}
+	tmp, _ := envValue(ran.env, "TMPDIR")
+	if tmp == "" || fileExists(tmp) {
+		t.Errorf("temp folder %q should be the command's own, and gone afterwards", tmp)
+	}
+	if f.launched || len(f.terminated) != 0 {
+		t.Error("artisan touched the running app")
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("asked the app about a command that isn't make: %q", f.asked)
+	}
+}
+
+// The build swaps the program on disk, but the app start ran earlier keeps
+// the old one, so the database can get ahead of it. artisan says so.
+func TestRustArtisanSaysWhenTheRunningAppIsNowTheOldBuild(t *testing.T) {
+	const note = "still the old build"
+	cases := []struct {
+		name    string
+		fresh   bool
+		running bool
+		want    bool
+	}{
+		{"rebuilt, app running", false, true, true},
+		{"rebuilt, app not running", false, false, false},
+		{"nothing to build, app running", true, true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a, _, f := rustApp(t)
+			withDatabase(a)
+			f.fresh = c.fresh
+			if c.fresh {
+				writeFile(t, filepath.Join(a.Dir, "target", "debug", "app"), "program")
+			}
+			if c.running {
+				f.pids = []int{42}
+			}
+			if code := a.Main(words("artisan migrate")); code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, errText(a))
+			}
+			if got := strings.Contains(errText(a), note); got != c.want {
+				t.Errorf("said so: %v, want %v (stderr %q)", got, c.want, errText(a))
+			}
+			if len(f.terminated) != 0 || len(f.ran) != 1 {
+				t.Errorf("terminated %v, ran %d", f.terminated, len(f.ran))
+			}
+		})
+	}
+}
+
+// Developers from PHP type make:model from habit. The message names the
+// command alone, so it is clear the whole command is missing, not a flag.
+func TestRustArtisanSaysWhenAMakeCommandIsntThere(t *testing.T) {
+	a, _, f := rustApp(t)
+	withDatabase(a)
+	f.askCode = 2
+	if code := a.Main(words("artisan make:model TodoItem -mf")); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if len(f.ran) != 0 {
+		t.Errorf("the command ran: %q", f.ran)
+	}
+	if got := errText(a); got != "bothy: make:model is not supported by Laravel for Rust (yet)\n" {
+		t.Errorf("stderr %q", got)
+	}
+	if len(f.asked) != 1 || !slices.Equal(f.asked[0].args[len(f.asked[0].args)-2:], []string{"make:model", "--help"}) {
+		t.Errorf("asked %q", f.asked)
+	}
+}
+
+func TestRustArtisanRunsAMakeCommandTheAppHas(t *testing.T) {
+	a, _, f := rustApp(t)
+	withDatabase(a)
+	if code := a.Main(words("artisan make:migration create_widgets_table")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	want := []string{"make:migration", "create_widgets_table"}
+	if len(f.asked) != 1 || len(f.ran) != 1 || !slices.Equal(f.ran[0].args[len(f.ran[0].args)-2:], want) {
+		t.Errorf("asked %d, ran %q", len(f.asked), f.ran)
+	}
+}
+
+func TestRustArtisanNeedsTheDatabaseRunning(t *testing.T) {
+	a, _, f := rustApp(t)
+	if code := a.Main(words("artisan migrate")); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if len(f.cargo) != 0 || len(f.ran) != 0 {
+		t.Errorf("cargo %q, ran %d", f.cargo, len(f.ran))
+	}
+	if !strings.Contains(errText(a), "Run bothy start first") {
+		t.Errorf("stderr %q", errText(a))
+	}
+}
+
+func TestRustArtisanStopsWhenTheBuildFails(t *testing.T) {
+	a, _, f := rustApp(t)
+	withDatabase(a)
+	f.buildCode = 101
+	if code := a.Main(words("artisan migrate")); code != 101 {
+		t.Errorf("exit %d, want 101", code)
+	}
+	if len(f.ran) != 0 {
+		t.Error("the command ran after a failed build")
+	}
+}
+
+func TestRustArtisanPassesOnTheExitCodeAndNamesTheSandbox(t *testing.T) {
+	a, _, f := rustApp(t)
+	withDatabase(a)
+	f.runCode = 3
+	if code := a.Main(words("artisan make:migration x")); code != 3 {
+		t.Errorf("exit %d, want 3", code)
+	}
+	if !strings.Contains(errText(a), "the app's sandbox") {
+		t.Errorf("stderr %q", errText(a))
+	}
+}
+
+// A Rust app's seeders are functions, so the team's TestDataSeeder is one
+// called test_data.
+func TestRustMfsSeedsWithTestData(t *testing.T) {
+	cases := []struct{ args, want string }{
+		{"mfs", "migrate:fresh --seed --seeder=test_data"},
+		{"mfs --seeder=big_data", "migrate:fresh --seed --seeder=big_data"},
+		{"mfs --seeder big_data", "migrate:fresh --seed --seeder big_data"},
+		{"mfs --force", "migrate:fresh --seed --seeder=test_data --force"},
+	}
+	for _, c := range cases {
+		a, _, f := rustApp(t)
+		withDatabase(a)
+		if code := a.Main(words(c.args)); code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", c.args, code, errText(a))
+		}
+		want := words(c.want)
+		if len(f.ran) != 1 || !slices.Equal(f.ran[0].args[len(f.ran[0].args)-len(want):], want) {
+			t.Errorf("%s: ran %q, want it to end %q", c.args, f.ran, want)
+		}
+	}
+}
+
+func TestRustArtisanDryRun(t *testing.T) {
+	a, _, f := rustApp(t)
+	a.Output = func([]string) ([]byte, error) {
+		t.Error("a dry run asked docker something")
+		return nil, nil
+	}
+	if code := a.Main(words("--dry-run artisan migrate")); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if len(f.cargo) != 0 || len(f.ran) != 0 {
+		t.Errorf("cargo %q, ran %d", f.cargo, len(f.ran))
+	}
+	if !strings.Contains(outText(a), filepath.Join("target", "debug", "app")+" migrate\n") {
+		t.Errorf("stdout %q", outText(a))
+	}
+}
+
+func TestNoSandboxStartRunsTheAppsProgramItself(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "t")
+	a, _, f := rustApp(t)
+	if code := a.Main(words("--no-sandbox start")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	project, _ := filepath.EvalSymlinks(a.Dir)
+	if !slices.Equal(f.launchArgs, []string{filepath.Join(project, "target", "debug", "app")}) {
+		t.Errorf("launched %q", f.launchArgs)
+	}
+	if len(f.cargo) != 2 || f.cargo[1][0] != "build" {
+		t.Errorf("cargo calls: %q", f.cargo)
+	}
+	if _, ok := envValue(f.launchEnv, "GITHUB_TOKEN"); ok {
+		t.Error("the app was given GITHUB_TOKEN")
+	}
+	if !strings.Contains(outText(a), "with no sandbox until the next bothy start or stop") {
+		t.Errorf("stdout %q", outText(a))
+	}
+}
+
+func TestNoSandboxArtisanRunsTheAppsProgramItself(t *testing.T) {
+	a, _, f := rustApp(t)
+	withDatabase(a)
+	f.runCode = 1
+	if code := a.Main(words("--no-sandbox artisan migrate")); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	project, _ := filepath.EvalSymlinks(a.Dir)
+	if len(f.ran) != 1 || f.ran[0].name != filepath.Join(project, "target", "debug", "app") || !slices.Equal(f.ran[0].args, []string{"migrate"}) {
+		t.Errorf("ran %q", f.ran)
+	}
+	if strings.Contains(errText(a), "may be why") {
+		t.Errorf("blamed a sandbox it didn't use: %q", errText(a))
+	}
+}
+
+// watchingApp is rustApp ready for bothy watch: the stack up, a resources/
+// folder and some source, and counts of npm's builds and the app's starts.
+func watchingApp(t *testing.T) (a *App, f *rustFakes, builds, starts *int) {
+	t.Helper()
+	a, _, f = rustApp(t)
+	withDatabase(a)
+	writeFile(t, filepath.Join(a.Dir, "resources", "js", "app.tsx"), "x")
+	writeFile(t, filepath.Join(a.Dir, "src", "main.rs"), "fn main() {}")
+	builds, starts = new(int), new(int)
+	a.Npm = func(...string) int { *builds++; return 0 }
+	launch := a.Launch
+	a.Launch = func(env []string, logPath, name string, args ...string) (func() bool, error) {
+		*starts++
+		return launch(env, logPath, name, args...)
+	}
+	a.Now = func() time.Time { return time.Date(2026, 12, 19, 11, 30, 0, 0, time.UTC) }
+	a.port = 8000
+	return a, f, builds, starts
+}
+
+// A compiled app doesn't pick an edit up by itself, so in a Rust app watch
+// rebuilds and restarts it when its code changes, beside the asset builds.
+func TestRustWatchRebuildsAndRestartsTheAppWhenItsCodeChanges(t *testing.T) {
+	a, _, builds, starts := watchingApp(t)
+	in := func(parts ...string) string { return filepath.Join(append([]string{a.Dir}, parts...)...) }
+	steps := []struct {
+		name          string
+		change        func()
+		builds, start int // totals expected after this step's check
+	}{
+		{"nothing changed", func() {}, 1, 1},
+		{"a source file", func() { writeFile(t, in("src", "models", "user.rs"), "struct User;") }, 1, 2},
+		{"a view", func() { writeFile(t, in("resources", "js", "page.tsx"), "y") }, 2, 2},
+		{"a new migration", func() { writeFile(t, in("database", "migrations", "x.rs"), "x") }, 2, 3},
+		{"the env file", func() { writeFile(t, in(".env"), "APP_ENV=local\n") }, 2, 4},
+		{"a new dependency", func() { writeFile(t, in("Cargo.lock"), "x") }, 2, 5},
+		{"build output", func() { writeFile(t, in("target", "debug", "deps", "x"), "x") }, 2, 5},
+		{"a log file", func() { writeFile(t, in("storage", "logs", "app.log"), "x") }, 2, 5},
+		{"code and a view at once", func() {
+			writeFile(t, in("src", "main.rs"), "fn main() { run() }")
+			writeFile(t, in("resources", "js", "app.tsx"), "changed")
+		}, 3, 6},
+	}
+	i := 0
+	wait := func() bool {
+		if i > 0 && (*builds != steps[i-1].builds || *starts != steps[i-1].start) {
+			t.Errorf("after %q: %d asset builds and %d starts, want %d and %d", steps[i-1].name, *builds, *starts, steps[i-1].builds, steps[i-1].start)
+		}
+		if i == len(steps) {
+			return false
+		}
+		steps[i].change()
+		i++
+		return true
+	}
+	if code := a.watchLoop(in("resources"), wait); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+	for _, want := range []string{
+		"11:30:00  src/models/user.rs changed, rebuilding and restarting the app\n",
+		"11:30:00  resources/js/page.tsx changed, rebuilding\n",
+		"11:30:00  .env changed, rebuilding and restarting the app\n",
+	} {
+		if !strings.Contains(outText(a), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, outText(a))
+		}
+	}
+}
+
+func TestRustWatchNeedsTheStackRunning(t *testing.T) {
+	a, _, f := rustApp(t)
+	writeFile(t, filepath.Join(a.Dir, "resources", "js", "app.tsx"), "x")
+	builds := 0
+	a.Npm = func(...string) int { builds++; return 0 }
+	if code := a.Main(words("watch")); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if builds != 0 || len(f.cargo) != 0 {
+		t.Errorf("%d asset builds, cargo %q", builds, f.cargo)
+	}
+	if !strings.Contains(errText(a), "Run bothy start first") {
+		t.Errorf("stderr %q", errText(a))
+	}
+}
+
+// The old copy serves until the new one is built, so a build that fails
+// leaves it serving, and the fix is to save again.
+func TestRustWatchSaysToSaveAgainWhenTheBuildFails(t *testing.T) {
+	a, f, _, starts := watchingApp(t)
+	a.watching = true
+	f.buildCode = 101
+	f.pids = []int{42}
+	a.restartApp()
+	if *starts != 0 || len(f.terminated) != 0 {
+		t.Errorf("%d starts, terminated %v", *starts, f.terminated)
+	}
+	for _, want := range []string{"still the old build", "bothy watch will build again"} {
+		if !strings.Contains(errText(a), want) {
+			t.Errorf("stderr lacks %q: %q", want, errText(a))
+		}
+	}
+}
+
+// bothy stop in another terminal stops the app. A save after that mustn't
+// start it again with no database and no route.
+func TestRustWatchLeavesTheAppStoppedOnceTheStackHasGone(t *testing.T) {
+	a, f, _, starts := watchingApp(t)
+	a.Output = func([]string) ([]byte, error) { return nil, nil }
+	a.restartApp()
+	if *starts != 0 || len(f.cargo) != 0 {
+		t.Errorf("%d starts, cargo %q", *starts, f.cargo)
+	}
+	if !strings.Contains(errText(a), "isn't running any more") {
+		t.Errorf("stderr %q", errText(a))
+	}
+}
+
+func TestRustWatchDryRun(t *testing.T) {
+	a, _, f := rustApp(t)
+	if code := a.Main(words("--dry-run watch")); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if len(f.cargo) != 0 || !strings.Contains(outText(a), "cargo build and the app restarted") {
+		t.Errorf("cargo %q, stdout %q", f.cargo, outText(a))
+	}
+}
+
+// The tests are built under the build rules, then run under rules of their
+// own against bothy's database, never the developer's.
+func TestRustTestBuildsThenRunsTheTestsOnBothysOwnDatabase(t *testing.T) {
+	a, calls, f := rustApp(t)
+	withDatabase(a)
+	pipes := withPipe(a, "", 0)
+	if code := a.Main(words("test")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	if len(*calls) != 0 || f.launched {
+		t.Errorf("docker ran %q, app launched %v", *calls, f.launched)
+	}
+	if len(*pipes) != 1 || (*pipes)[0].stdin != ciSetupSQL {
+		t.Errorf("database setup: %+v", *pipes)
+	}
+	want := [][]string{{"fetch"}, {"test", "--no-run"}, {"test"}}
+	if !reflect.DeepEqual(f.cargo, want) {
+		t.Fatalf("cargo calls %q, want %q", f.cargo, want)
+	}
+	build, run := f.cargoCalls[1], f.cargoCalls[2]
+	if profile(t, build) != sandboxBase+sandboxBuild {
+		t.Error("the tests weren't built under the build rules")
+	}
+	if _, ok := envValue(build.env, "DATABASE_URL"); ok {
+		t.Error("the build was given the database")
+	}
+	if profile(t, run) != sandboxBase+sandboxBuild+sandboxRun+sandboxTest {
+		t.Error("the tests didn't run under the test rules")
+	}
+	if got, _ := envValue(run.env, "DATABASE_URL"); got != "mariadb://bothy_ci:bothy_ci@127.0.0.1:52011/bothy_ci" {
+		t.Errorf("DATABASE_URL=%q", got)
+	}
+	project, _ := filepath.EvalSymlinks(a.Dir)
+	if got, _ := envValue(run.env, "TMPDIR"); got != filepath.Join(project, "target", "bothy", "test-tmp")+"/" {
+		t.Errorf("TMPDIR=%q", got)
+	}
+	if !strings.Contains(outText(a), "The tests use the bothy_ci database") {
+		t.Errorf("stdout %q", outText(a))
+	}
+}
+
+func TestRustTestfPassesTheFilterToCargo(t *testing.T) {
+	a, _, f := rustApp(t)
+	withDatabase(a)
+	withPipe(a, "", 0)
+	if code := a.Main(words("testf auth -- --nocapture")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	want := [][]string{{"fetch"}, {"test", "--no-run", "auth", "--", "--nocapture"}, {"test", "auth", "--", "--nocapture"}}
+	if !reflect.DeepEqual(f.cargo, want) {
+		t.Errorf("cargo calls %q, want %q", f.cargo, want)
+	}
+}
+
+func TestRustTestNeedsItsDatabase(t *testing.T) {
+	t.Run("the stack isn't running", func(t *testing.T) {
+		a, _, f := rustApp(t)
+		pipes := withPipe(a, "", 0)
+		if code := a.Main(words("test")); code != 1 || len(f.cargo) != 0 || len(*pipes) != 0 {
+			t.Errorf("exit %d, cargo %q, pipes %d", code, f.cargo, len(*pipes))
+		}
+		if !strings.Contains(errText(a), "Run bothy start first") {
+			t.Errorf("stderr %q", errText(a))
+		}
+	})
+	t.Run("the test database can't be made", func(t *testing.T) {
+		a, _, f := rustApp(t)
+		withDatabase(a)
+		withPipe(a, "", 1)
+		if code := a.Main(words("test")); code != 1 || len(f.cargo) != 0 {
+			t.Errorf("exit %d, cargo %q", code, f.cargo)
+		}
+	})
+}
+
+func TestRustTestDryRun(t *testing.T) {
+	a, _, f := rustApp(t)
+	if code := a.Main(words("--dry-run testf auth")); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if len(f.cargo) != 0 || !strings.Contains(outText(a), "cargo test --no-run auth\ncargo test auth\n") {
+		t.Errorf("cargo %q, stdout %q", f.cargo, outText(a))
+	}
+}
+
+// Horizon is how a PHP developer watches queued jobs run; in a Rust app the
+// same command runs the app's own queue worker.
+func TestRustHorizonRunsTheQueueWorker(t *testing.T) {
+	a, calls, f := rustApp(t)
+	withDatabase(a)
+	if code := a.Main(words("horizon")); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errText(a))
+	}
+	if len(*calls) != 0 || len(f.ran) != 1 || f.ran[0].args[len(f.ran[0].args)-1] != "queue:work" {
+		t.Errorf("docker ran %q, ran %q", *calls, f.ran)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -18,6 +19,21 @@ import (
 // watchDir is the folder bothy watch polls, relative to the app's folder.
 const watchDir = "resources"
 
+// rustWatched is what bothy watch also polls in a Laravel for Rust app,
+// relative to the app's folder: a change to any of it means the app is
+// rebuilt and restarted. Of .env only the date and size are looked at.
+var rustWatched = []string{"src", "database", "build.rs", "Cargo.toml", "Cargo.lock", ".env"}
+
+// watched is one job bothy watch keeps up to date: the files and folders it
+// polls, what it says and does when one changes, and how they looked at the
+// last check.
+type watched struct {
+	paths []string
+	doing string
+	run   func()
+	last  map[string]stamp
+}
+
 // stamp is what bothy watch compares between polls to spot a changed file.
 type stamp struct {
 	mod  time.Time
@@ -28,6 +44,8 @@ type stamp struct {
 // under resources/ changes. It runs npm on the Mac, not in the node
 // container, because the developer's node_modules holds Mac-only native
 // binaries (rolldown, Tailwind's oxide) that a Linux container can't load.
+// In a Rust app it also rebuilds and restarts the app when its code changes,
+// since a compiled app doesn't pick an edit up by itself.
 func cmdWatch(a *App, args []string) int {
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -45,6 +63,9 @@ func cmdWatch(a *App, args []string) int {
 
 	if a.dryRun {
 		fmt.Fprintf(a.Stdout, "npm run build  # then again whenever %s/ changes, checked every %gs\n", watchDir, *every)
+		if a.isRustApp() {
+			fmt.Fprintf(a.Stdout, "# and on this machine, in bothy's sandbox: cargo build and the app restarted, then again whenever one of these changes: %s\n", strings.Join(rustWatched, ", "))
+		}
 		return 0
 	}
 	root := filepath.Join(a.Dir, watchDir)
@@ -54,6 +75,14 @@ func cmdWatch(a *App, args []string) int {
 	}
 	if !a.haveNpm("watch") {
 		return 1
+	}
+	if a.isRustApp() {
+		// the port start picked, which the app is restarted on
+		if a.port = a.appPort(); a.port == 0 {
+			fmt.Fprintln(a.Stderr, "bothy: the app's stack isn't running. Run bothy start first, then bothy watch.")
+			return 1
+		}
+		a.watching = true
 	}
 
 	// ctrl-c reaches npm too and stops a build; this makes the watch stop
@@ -101,28 +130,65 @@ func (a *App) haveNpm(cmd string) bool {
 // watchLoop builds once, then calls wait between checks of root and builds
 // again when anything under it changed. It returns when wait returns false.
 // A failed build doesn't stop it: the developer fixes the file and saves.
+// For a Rust app (a.port is set) it does the same for the app itself.
 func (a *App) watchLoop(root string, wait func() bool) int {
-	a.Npm("run", "build")
-	last := snapshot(root)
+	jobs := []*watched{{paths: []string{root}, doing: "rebuilding", run: func() { a.Npm("run", "build") }}}
+	if a.port != 0 {
+		app := &watched{doing: "rebuilding and restarting the app", run: a.restartApp}
+		for _, name := range rustWatched {
+			app.paths = append(app.paths, filepath.Join(a.Dir, name))
+		}
+		jobs = append(jobs, app)
+	}
+	for _, j := range jobs {
+		// stamped first, so a file saved while this runs is caught by the next check
+		j.last = snapshots(j.paths)
+		j.run()
+	}
 	for wait() {
-		now := snapshot(root)
-		changes := changed(last, now)
-		if len(changes) == 0 {
-			continue
+		for _, j := range jobs {
+			now := snapshots(j.paths)
+			changes := changed(j.last, now)
+			if len(changes) == 0 {
+				continue
+			}
+			j.last = now
+			what := changes[0]
+			if len(changes) > 1 {
+				what += fmt.Sprintf(" and %d more", len(changes)-1)
+			}
+			fmt.Fprintf(a.Stdout, "\n%s  %s changed, %s\n", a.now().Format("15:04:05"), what, j.doing)
+			j.run()
 		}
-		last = now
-		what := changes[0]
-		if len(changes) > 1 {
-			what += fmt.Sprintf(" and %d more", len(changes)-1)
-		}
-		fmt.Fprintf(a.Stdout, "\n%s  %s changed, rebuilding\n", a.now().Format("15:04:05"), what)
-		a.Npm("run", "build")
 	}
 	return 0
 }
 
-// snapshot stamps every file under root, keyed by its path relative to the
-// app's folder (e.g. resources/views/home.blade.php). Dotfiles and dot
+// restartApp is what bothy watch does when a Rust app's code changes: what a
+// second bothy start does to the app. It asks Docker for the port again, as
+// the stack may have been stopped, or restarted on another port, meanwhile.
+func (a *App) restartApp() {
+	port := a.appPort()
+	if port == 0 {
+		fmt.Fprintln(a.Stderr, "bothy: the app's stack isn't running any more, so the app wasn't rebuilt. Run bothy start.")
+		return
+	}
+	a.port = port
+	a.runApp()
+}
+
+// snapshots is snapshot for several files and folders at once.
+func snapshots(paths []string) map[string]stamp {
+	out := map[string]stamp{}
+	for _, p := range paths {
+		maps.Copy(out, snapshot(p))
+	}
+	return out
+}
+
+// snapshot stamps every file under root, or root itself if it is a file,
+// keyed by its path relative to the app's folder (e.g.
+// resources/views/home.blade.php). Dotfiles and dot
 // folders are skipped, so an editor's swap files don't trigger builds.
 // Files that vanish mid-walk are skipped too.
 func snapshot(root string) map[string]stamp {
