@@ -152,8 +152,9 @@ an `appserver` service that does nothing but carry the proxy's labels, which
 point at the port on the Mac the app listens on. `bothy start` picks that
 port (8000, or the next free one), builds the app with cargo and starts it
 in the background, in a sandbox. `bothy info` shows the port and whether
-anything is listening there, and the app's output is in
-`target/bothy/app.log`.
+anything is listening there. The app's output is in
+`target/bothy/app.log`, and `bothy logs --tail 50 appserver` shows the end
+of it: in a Rust app `appserver` means the app, not the signpost.
 
 - After changing the app's Rust code, nothing changes in the running app
   until it is rebuilt. Check your work with `bothy cargo check` or `bothy

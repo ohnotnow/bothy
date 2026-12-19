@@ -295,6 +295,9 @@ func cmdHorizon(a *App, args []string) int {
 // `bothy logs -f appserver` follows one service and plain `bothy logs`
 // prints what every service has logged so far.
 func cmdLogs(a *App, args []string) int {
+	if a.isRustApp() {
+		return a.rustLogs(args)
+	}
 	return a.Run(compose(append([]string{"logs"}, args...)...))
 }
 

@@ -156,7 +156,7 @@ bothy only runs in a folder with a `compose.dev.yml` (`bothy cargo` needs a `Car
 | `bothy rebuild [--lan]` | `down --remove-orphans`, `build --pull` (fresh base images), `up -d --remove-orphans`; keeps the database |
 | `bothy destroy` | `down -v --remove-orphans`, deleting the app's volumes including the database; asks first |
 | `bothy info` | the app's address and the ports Docker gave its services |
-| `bothy logs [args]` | `logs [args]`: what every service has logged so far, or e.g. `bothy logs -f appserver` to follow one service, `bothy logs --tail 50 database` for its last lines |
+| `bothy logs [args]` | `logs [args]`: what every service has logged so far, or e.g. `bothy logs -f appserver` to follow one service, `bothy logs --tail 50 database` for its last lines. In a Rust app `appserver` means the app's own output |
 | `bothy artisan <args>` | `php artisan <args>` in the `appserver` container. In a Rust app, one of the app's own commands (see [Running a Rust app's commands](#running-a-rust-apps-commands)) |
 | `bothy tinker` | `php artisan tinker` |
 | `bothy composer <args>` | `composer <args>` in `appserver` |
@@ -236,6 +236,8 @@ Rust is compiled, so an edit to the app's code does nothing until the app is reb
 
 bothy keeps no note of the port or of the app: `bothy info` reads the port back from the signpost, and `bothy stop` finds the app by asking the Mac which processes are running that app's program. A second `bothy start` keeps the port; `bothy stop` then `bothy start` picks afresh.
 
+`bothy logs appserver` shows the app's output, and `-f` follows it. In a Rust app `appserver` means the app, since the signpost container never logs anything. `bothy logs` with no service shows docker's logs for the other services and then the app's, and `bothy logs database` is docker's as usual. Of docker's options, the app's output honours `-f`, `--tail` and `--no-log-prefix`.
+
 ### Running a Rust app's commands
 
 A Laravel for Rust app has no separate `artisan`: `migrate`, `route:list`, `queue:work` and the rest are commands of the app's own program, the one cargo builds. `bothy artisan <command>` builds the app first (`cargo fetch` and `cargo build`, which take a moment when nothing has changed), so the command runs your code as it is now, then runs the program with that command in your terminal. `bothy artisan list` shows the commands the app has.
@@ -273,7 +275,7 @@ The tests never see your development database. bothy points them at a database o
 
 The test programs are built first, under the same rules as `bothy cargo build`. Running them then gets what the running app gets: `.env` (or `.env.testing` when the app has one), `storage/` and this Mac's network.
 
-Not there yet for a Rust app: `shell`, the app's output in `bothy logs`, `cshare`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
+Not there yet for a Rust app: `shell`, `cshare`, and `start --lan`, which is refused: the app listens on `127.0.0.1` only.
 
 ### If the sandbox gets in the way
 
