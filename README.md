@@ -468,7 +468,9 @@ If your app's image inherits a healthcheck that only runs every 30 seconds, Trae
 
 ## Contributing
 
-Clone the repo (see [Build from source](#build-from-source)), make your change, and run `go vet ./...` and `go test ./...` before opening a pull request.
+Found a bug, or have an idea? Please [open an issue](https://github.com/ohnotnow/bothy/issues). Pull requests are switched off for this repo.
+
+To work on your own copy, clone the repo (see [Build from source](#build-from-source)) and run `go vet ./...` and `go test ./...` to check your changes.
 
 ## Licence
 
