@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-25
+### Changed
+- The shared proxy runs Traefik v3.7.23, up from v3.7.18. The newer releases fix ten security advisories, all in Traefik features bothy's own setup doesn't use. Your proxy is recreated on the next `bothy start`.
+- The release workflow uses the latest major versions of its GitHub Actions, runs `go mod verify`, and uses govulncheck v1.11.0.
+- The README asks for issues rather than pull requests.
+
 ## [0.14.0] - 2026-12-19
 ### Added
 - `bothy cargo <args>` for Laravel for Rust apps: runs cargo on the Mac inside macOS's sandbox, with rules built into bothy. Dependency commands (`add`, `remove`, `update`, `fetch`) get the network and may write `Cargo.toml`, `Cargo.lock` and cargo's downloads; `fmt` may write the app's files; everything else (`build`, `check`, `clippy` ...) runs after a `cargo fetch`, with no network, writing only `target/`. None of them can read `.env` (or its relatives, such as `.env.testing`) or the rest of your home folder, or reach Docker's socket, and each run gets a temp folder of its own. Cargo gets only the environment variables it needs. `run`, `test`, `fix` and commands that reach outside the app are refused for now. On Linux cargo runs unsandboxed, with a warning.
@@ -140,7 +146,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A shared Traefik proxy serving each app at `https://<app>.bothy.localhost`, with a mkcert certificate that renews itself.
 - An agent skill for working in an app run by bothy.
 
-[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/ohnotnow/bothy/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/ohnotnow/bothy/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/ohnotnow/bothy/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/ohnotnow/bothy/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/ohnotnow/bothy/compare/v0.12.0...v0.13.0
